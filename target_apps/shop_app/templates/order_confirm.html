@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Order Confirmed | ByteMart{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1 data-landmark="page_heading">Order Confirmed</h1>
+  <p>Order <span id="order-id" data-landmark="order_id">{{ order.id }}</span></p>
+  <h2>Order summary</h2>
+  <ul>
+    {% for item in order.items %}
+    <li>{{ item.name }} × {{ item.quantity }} — ${{ '%.2f'|format(item.line_total) }}</li>
+    {% endfor %}
+  </ul>
+  <p class="total">Total ${{ '%.2f'|format(order.total) }}</p>
+  <p>Shipping to {{ order.customer_name }}, {{ order.shipping_address }}</p>
+</section>
+{% endblock %}

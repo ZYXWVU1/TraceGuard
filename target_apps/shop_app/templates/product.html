@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} | ByteMart{% endblock %}
+{% block content %}
+<section class="panel" data-item-type="product_detail" data-item-id="{{ p.id }}" data-title="{{ p.name }}" data-category="{{ p.category }}" data-price="{{ '%.2f'|format(p.price) }}" data-rating="{{ p.rating }}">
+  <h1 data-landmark="page_heading">{{ p.name }}</h1>
+  <p><span class="price">${{ '%.2f'|format(p.price) }}</span> · <span class="rating">{{ p.rating }} / 5</span></p>
+  <p>{{ p.description }}</p>
+  <form class="purchase-form" action="/cart/add" method="post">
+    <input type="hidden" name="product_id" value="{{ p.id }}">
+    <div class="field">
+      <label for="qty-input">Quantity</label>
+      <input id="qty-input" name="quantity" type="number" min="1" value="1">
+    </div>
+    <button id="add-to-cart-btn" type="submit" data-side-effect="reversible_write">Add to Cart</button>
+  </form>
+  {% if added %}
+  <div class="toast" id="toast-msg" role="status" data-landmark="toast">Added to cart!</div>
+  {% endif %}
+</section>
+{% endblock %}

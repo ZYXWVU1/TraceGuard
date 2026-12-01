@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ByteMart{% endblock %}</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17263b;
+            background: #f3f6fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #14273e; color: #fff; }
+    nav, main { width: min(1120px, calc(100% - 40px)); margin-inline: auto; }
+    nav { display: flex; align-items: center; justify-content: space-between; min-height: 64px; }
+    nav a { color: inherit; font-weight: 650; text-decoration: none; }
+    .brand { font-size: 1.35rem; }
+    main { padding: 22px 0 40px; }
+    h1 { margin: 0 0 18px; font-size: 1.9rem; }
+    h2, h3 { margin: 0 0 10px; }
+    a { color: #1c51a1; }
+    form.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+    .field { display: grid; gap: 5px; }
+    .search { flex: 1 1 240px; }
+    input, textarea, select, button, .button { font: inherit; }
+    input, textarea, select {
+      padding: 8px 10px; background: #fff; color: inherit; border: 1px solid #9baabd;
+      border-radius: 6px; min-height: 40px;
+    }
+    input[type="number"] { width: 85px; }
+    button, .button {
+      display: inline-block; padding: 9px 13px; background: #1b529d; color: #fff;
+      border: 1px solid transparent; border-radius: 6px; text-decoration: none; cursor: pointer;
+    }
+    .results { margin: 18px 0 12px; }
+    .catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
+    .product-card, .panel {
+      background: #fff; border: 1px solid #d5deeb; border-radius: 9px; padding: 15px;
+    }
+    .product-card { display: flex; flex-direction: column; align-items: start; gap: 6px; }
+    .product-card h3 { font-size: 1.04rem; margin: 0; }
+    .product-card .view-details-link { margin-top: auto; }
+    .price { font-weight: 700; }
+    .rating { color: #47566d; }
+    .panel { max-width: 740px; }
+    .stack { display: grid; gap: 12px; }
+    .stack button { justify-self: start; }
+    .purchase-form { display: flex; align-items: end; gap: 10px; }
+    .toast { margin-top: 14px; padding: 10px; background: #dff3e8; color: #135237; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { padding: 10px; border-bottom: 1px solid #d5deeb; text-align: left; }
+    .total { font-weight: 700; margin: 16px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="/" class="brand">ByteMart</a>
+      <a href="/cart" id="cart-link" data-landmark="cart_badge">Cart (<span id="cart-count" data-numeric-landmark="cart_count">{{ cart_count }}</span>)</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

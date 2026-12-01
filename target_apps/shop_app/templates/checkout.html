@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Checkout | ByteMart{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1 data-landmark="page_heading">Checkout</h1>
+  <p class="total">Order total $<span data-numeric-landmark="checkout_total">{{ '%.2f'|format(cart_total) }}</span></p>
+  {% if not cart %}<p>Your cart is empty.</p>{% endif %}
+  <form class="stack" action="/checkout" method="post">
+    <div class="field">
+      <label for="customer-name">Customer name</label>
+      <input id="customer-name" name="customer_name" autocomplete="name" required>
+    </div>
+    <div class="field">
+      <label for="shipping-address">Shipping address</label>
+      <textarea id="shipping-address" name="shipping_address" autocomplete="street-address" required></textarea>
+    </div>
+    <button id="place-order-btn" type="submit" data-side-effect="irreversible_commit"{% if not cart %} disabled{% endif %}>Place Order</button>
+  </form>
+</section>
+{% endblock %}

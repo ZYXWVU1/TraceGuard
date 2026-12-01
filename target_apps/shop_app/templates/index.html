@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Catalog | ByteMart{% endblock %}
+{% block content %}
+<h1 data-landmark="page_heading">Catalog</h1>
+<form action="/" method="get" class="filters">
+  <div class="field search">
+    <label for="search-input">Search products</label>
+    <input id="search-input" name="q" type="search" value="{{ q }}">
+  </div>
+  <div class="field">
+    <label for="category-filter">Category</label>
+    <select id="category-filter" name="category">
+      <option value="all"{% if category == "all" %} selected{% endif %}>All categories</option>
+      {% for option in categories %}
+      <option value="{{ option }}"{% if category == option %} selected{% endif %}>{{ option|capitalize }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="sort-select">Sort</label>
+    <select id="sort-select" name="sort">
+      {% for value, label in sort_options.items() %}
+      <option value="{{ value }}"{% if sort == value %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button id="search-btn" type="submit">Search / Apply</button>
+</form>
+<p class="results"><span id="result-count" data-numeric-landmark="result_count">{{ products|length }}</span> products</p>
+<div class="catalog">
+  {% for p in products %}
+  <article class="product-card" data-item-type="product_card" data-item-id="{{ p.id }}" data-title="{{ p.name }}" data-category="{{ p.category }}" data-price="{{ '%.2f'|format(p.price) }}" data-rating="{{ p.rating }}">
+    <h3>{{ p.name }}</h3>
+    <span class="price">${{ '%.2f'|format(p.price) }}</span>
+    <span class="rating">{{ p.rating }} / 5</span>
+    <a href="/product/{{ p.id }}" class="view-details-link">View Details</a>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

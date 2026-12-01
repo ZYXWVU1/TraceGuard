@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Cart | ByteMart{% endblock %}
+{% block content %}
+<h1 data-landmark="page_heading">Cart</h1>
+{% if cart %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>Product</th><th>Unit price</th><th>Quantity</th><th>Subtotal</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for item in cart %}
+      <tr data-item-type="cart_row" data-item-id="{{ item.product_id }}" data-title="{{ item.name }}" data-price="{{ '%.2f'|format(item.unit_price) }}" data-quantity="{{ item.quantity }}">
+        <td>{{ item.name }}</td>
+        <td>${{ '%.2f'|format(item.unit_price) }}</td>
+        <td>{{ item.quantity }}</td>
+        <td>${{ '%.2f'|format(item.line_total) }}</td>
+        <td>
+          <form action="/cart/remove" method="post">
+            <input type="hidden" name="product_id" value="{{ item.product_id }}">
+            <button type="submit" data-side-effect="reversible_write">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>Your cart is empty.</p>
+{% endif %}
+<p class="total">Total $<span id="cart-total" data-landmark="cart_total" data-numeric-landmark="cart_total">{{ '%.2f'|format(cart_total) }}</span></p>
+<a class="button" id="checkout-btn" href="/checkout">Proceed to Checkout</a>
+{% endblock %}
