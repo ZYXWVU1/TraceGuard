@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from time import perf_counter
 from uuid import uuid4
@@ -19,6 +20,11 @@ from traceguard.vlm.base import BaseVLMClient, VLMResponse
 
 from .actions import classify_side_effect, execute_action
 from .observer import Observer, compute_dom_delta
+
+ActionGate = Callable[
+    [Page, PageSnapshot, AgentAction, ElementFingerprint | None, int], Awaitable[bool],
+]
+TraceStepCallback = Callable[[TraceStep], Awaitable[None]]
 
 
 def _select_item(
@@ -44,12 +50,17 @@ class Tier0Interpreter:
     def __init__(
         self, observer: Observer, vlm_client: BaseVLMClient, trace_store: TraceStore,
         max_steps: int = 18, *, navigation_timeout_ms: int = 10_000,
+        action_gate: ActionGate | None = None, fast_mode: bool = False,
+        settle_delay_s: float = 0.15,
     ) -> None:
         self.observer = observer
         self.vlm_client = vlm_client
         self.trace_store = trace_store
         self.max_steps = max_steps
         self.navigation_timeout_ms = navigation_timeout_ms
+        self.action_gate = action_gate
+        self.fast_mode = fast_mode
+        self.settle_delay_s = settle_delay_s
 
     async def _apply(
         self, page: Page, before: PageSnapshot, response: VLMResponse,
@@ -72,12 +83,19 @@ class Tier0Interpreter:
             try:
                 if action.target_som_id is not None and target is None:
                     raise ValueError(f"Unknown target SoM ID {action.target_som_id}")
-                await execute_action(page, action, target)
+                if self.action_gate and not await self.action_gate(page, before, action, target, index):
+                    raise PermissionError("Human approval required")
+                await execute_action(
+                    page, action, target, strict_target=self.action_gate is not None,
+                    settle_delay_s=self.settle_delay_s,
+                )
             except Exception as exc:
                 error = str(exc) or type(exc).__name__
             latency = (perf_counter() - started) * 1000
             try:
-                after = await self.observer.observe(page, trace_id, index, save_artifacts=False)
+                after = await self.observer.observe(
+                    page, trace_id, index, save_artifacts=False, fast_mode=self.fast_mode,
+                )
             except Exception as exc:
                 if error is None:
                     error = f"Post-action observation failed: {exc}"
@@ -95,10 +113,10 @@ class Tier0Interpreter:
         )
 
     async def _explore(
-        self, page: Page, trace: RawTrace,
+        self, page: Page, trace: RawTrace, step_callback: TraceStepCallback | None = None,
     ) -> tuple[TraceStatus, str | None]:
         for index in range(self.max_steps):
-            before = await self.observer.observe(page, trace.trace_id, index)
+            before = await self.observer.observe(page, trace.trace_id, index, fast_mode=self.fast_mode)
             started = perf_counter()
             try:
                 response = await self.vlm_client.decide_next_action(
@@ -112,24 +130,43 @@ class Tier0Interpreter:
                 )
             step = await self._apply(page, before, response, trace.trace_id, index)
             trace.steps.append(step)
+            if step_callback is not None:
+                await step_callback(step)
             if not step.success:
                 return TraceStatus.FAILED, step.error_message
             if step.action.action_type == ActionType.DONE:
                 return TraceStatus.SUCCESS, step.action.value or step.action.reasoning or None
         return TraceStatus.MAX_STEPS_EXCEEDED, f"Reached the {self.max_steps}-step limit"
 
-    async def run(
-        self, instruction: str, start_url: str, task_family: str | None = None,
-        task_params: dict[str, str] | None = None, headless: bool = True,
+    def _new_trace(
+        self, instruction: str, start_url: str, task_family: str | None,
+        task_params: dict[str, str] | None,
     ) -> RawTrace:
-        started = perf_counter()
         started_at = datetime.now(UTC).isoformat()
-        trace = RawTrace(
+        return RawTrace(
             trace_id=str(uuid4()), task_family=task_family, task_params=task_params or {},
             instruction=instruction, start_url=start_url, vlm_backend=self.vlm_client.backend_name,
             started_at_iso=started_at, finished_at_iso=started_at, status=TraceStatus.FAILED,
             total_latency_ms=0.0, total_prompt_tokens=0, total_completion_tokens=0,
         )
+
+    async def run_on_page(
+        self, page: Page, instruction: str, task_family: str | None = None,
+        task_params: dict[str, str] | None = None, *,
+        step_callback: TraceStepCallback | None = None,
+    ) -> RawTrace:
+        """Explore an already-loaded page without replacing its browser context."""
+        started = perf_counter()
+        trace = self._new_trace(instruction, page.url, task_family, task_params)
+        trace.status, trace.final_answer = await self._explore(page, trace, step_callback)
+        return self._finish_trace(trace, started)
+
+    async def run(
+        self, instruction: str, start_url: str, task_family: str | None = None,
+        task_params: dict[str, str] | None = None, headless: bool = True,
+    ) -> RawTrace:
+        started = perf_counter()
+        trace = self._new_trace(instruction, start_url, task_family, task_params)
         try:
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch(
@@ -145,6 +182,9 @@ class Tier0Interpreter:
         except Exception as exc:
             trace.status = TraceStatus.FAILED
             trace.final_answer = str(exc) or type(exc).__name__
+        return self._finish_trace(trace, started)
+
+    def _finish_trace(self, trace: RawTrace, started: float) -> RawTrace:
         trace.finished_at_iso = datetime.now(UTC).isoformat()
         trace.total_latency_ms = (perf_counter() - started) * 1000
         trace.total_prompt_tokens = sum(step.prompt_tokens for step in trace.steps)

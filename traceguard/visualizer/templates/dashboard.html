@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraceGuard Live Demo</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1119;--panel:#141d29;--line:#2a384a;--ink:#edf3fb;--dim:#a3b4c6;--mint:#7ce0c7;--fail:#ffad9d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:1.2rem}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.6rem,4vw,2.4rem);letter-spacing:-.04em}
+h2{font-size:1rem;margin-bottom:.8rem}
+#connection,.subtle,th{color:var(--dim)}
+.status{display:grid;grid-template-columns:1.35fr .8fr .8fr 1.4fr;gap:.7rem}
+.metric,.panel{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem}
+.metric span{display:block;color:var(--dim);font-size:.78rem}
+.metric strong{display:block;margin-top:.4rem;font:700 1rem ui-monospace,monospace;color:var(--mint)}
+.metric .failure{color:var(--fail)}
+.controls{display:flex;align-items:end;gap:.7rem;flex-wrap:wrap;margin:1rem 0}
+fieldset{display:flex;flex-wrap:wrap;gap:.35rem;border:0;padding:0;margin:0}
+legend,.control-label{display:block;margin-bottom:.35rem;color:var(--dim);font-size:.82rem}
+button,select,.pill{font:inherit;color:var(--ink);background:#192636;border:1px solid var(--line);border-radius:.55rem;padding:.5rem .7rem;cursor:pointer}
+button:focus-visible,select:focus-visible,.pill:focus-within{outline:2px solid var(--mint);outline-offset:2px}
+button.primary{color:#062820;background:var(--mint);border-color:var(--mint);font-weight:700}
+button:disabled{opacity:.52;cursor:wait}
+fieldset input{position:absolute;opacity:0}
+.pill:has(:checked){border-color:var(--mint);color:var(--mint)}
+.launch{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
+.columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.8rem}
+#events{height:24rem;overflow:auto;margin:0;padding:0;list-style:none}
+#events li{display:grid;grid-template-columns:4.3rem 1fr;gap:.4rem;padding:.5rem 0;border-bottom:1px solid var(--line)}
+#events time,.mono{font-family:ui-monospace,monospace}
+#events small{display:block;color:var(--dim)}
+.table-wrap{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:.85rem;text-align:left}
+td,th{padding:.5rem;border-bottom:1px solid var(--line)}
+.failure,#error{color:var(--fail)}
+#error{margin-bottom:1rem}
+#cart{margin-top:.65rem;overflow-wrap:anywhere}
+@media(max-width:760px){.status,.columns{grid-template-columns:1fr 1fr}.columns .panel{grid-column:span 2}}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>TraceGuard Live Demo</h1><p id="connection" role="status">Connectingâ€¦</p></header>
+  <div class="status" aria-live="polite">
+    <div class="metric"><span>Execution mode</span><strong id="mode">Ready</strong></div>
+    <div class="metric"><span>Latency</span><strong id="latency">0 ms</strong></div>
+    <div class="metric"><span>LLM tokens</span><strong id="tokens">0</strong></div>
+    <div class="metric"><span>Backend verdict</span><strong id="verdict">Awaiting run</strong></div>
+  </div>
+  <div class="controls">
+    <label><span class="control-label">Product query</span><select id="query">
+      <option>audio</option><option>keyboard</option><option>mouse</option><option>monitor</option>
+    </select></label>
+    <fieldset>
+      <legend>Chaos condition</legend>
+      <label class="pill"><input type="radio" name="chaos" value="none" checked>None</label>
+      <label class="pill"><input type="radio" name="chaos" value="locator_structural">Locator Drift</label>
+      <label class="pill"><input type="radio" name="chaos" value="data_order">Order Drift</label>
+      <label class="pill"><input type="radio" name="chaos" value="state_drift">State Drift</label>
+      <label class="pill"><input type="radio" name="chaos" value="modal_timing">Blocking Modal</label>
+      <label class="pill"><input type="radio" name="chaos" value="adversarial_decoy">Adversarial Decoy</label>
+    </fieldset>
+  </div>
+  <div class="launch">
+    <button id="bootstrap" disabled>Compile plan</button>
+    <button data-baseline="pure_vlm" disabled>Run Pure VLM</button>
+    <button data-baseline="naive_cache" disabled>Run Naive Cache</button>
+    <button class="primary" data-baseline="traceguard_2_0" disabled>Run TraceGuard 2.0</button>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <div class="columns">
+    <section class="panel">
+      <h2>Execution events</h2>
+      <ol id="events" aria-live="polite"><li><span></span><span class="subtle">Start a run to see step telemetry.</span></li></ol>
+    </section>
+    <section class="panel">
+      <h2>Run comparison</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Baseline</th><th>Query / Chaos</th><th>Verdict</th><th>ms</th><th>Tokens</th></tr></thead>
+        <tbody id="runs"></tbody>
+      </table></div>
+      <p id="cart" class="subtle"></p>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const labels = {pure_vlm:'Pure VLM',naive_cache:'Naive Cache',traceguard_2_0:'TraceGuard 2.0',static_playwright:'Static Playwright'};
+const buttons = [...document.querySelectorAll('.launch button')];
+const state = {busy:false, started:0, latency:0, runs:new Set()};
+const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/demo');
+const pretty = x => String(x).replaceAll('_', ' ');
+const verdict = e => e.true_success ? 'TRUE SUCCESS' : e.silent_failure ? 'SILENT FAILURE CAUGHT' : e.safe_halt ? 'SAFE HALT' : 'FAILED';
+const disable = value => buttons.forEach(button => button.disabled = value);
+const number = n => Math.round(n).toLocaleString();
+function addRun(e) {
+  if (state.runs.has(e.trial_id)) return;
+  state.runs.add(e.trial_id);
+  const row = document.createElement('tr');
+  [labels[e.baseline], e.query + ' / ' + pretty(e.chaos_type), verdict(e),
+   number(e.latency_ms), number(e.llm_tokens)].forEach((value, index) => {
+    const cell = row.insertCell();
+    cell.textContent = value;
+    if (index === 2 && e.silent_failure) cell.className = 'failure';
+  });
+  $('runs').prepend(row);
+  if ($('runs').children.length > 30) $('runs').lastElementChild.remove();
+}
+function addEvent(e) {
+  const list = $('events');
+  const row = document.createElement('li');
+  const time = document.createElement('time');
+  time.textContent = e.latency_ms == null ? '' : (e.latency_ms / 1000).toFixed(2) + 's';
+  const detail = document.createElement('div');
+  const title = document.createElement('strong');
+  title.textContent = e.action || e.deopt_event && pretty(e.deopt_event) || pretty(e.event);
+  detail.append(title);
+  const note = document.createElement('small');
+  note.textContent = [
+    e.step_index == null ? '' : 'Step ' + (e.step_index + 1),
+    e.locator_strategy && pretty(e.locator_strategy),
+    e.guard_status && 'Guards ' + e.guard_status,
+    e.hot_patch && 'Patch ' + pretty(e.hot_patch.patch_type),
+    e.query, e.success === false && 'Failed',
+  ].filter(Boolean).join(' Â· ');
+  detail.append(note);
+  row.append(time, detail);
+  list.append(row);
+  list.scrollTop = list.scrollHeight;
+}
+function send(command) {
+  if (socket.readyState !== WebSocket.OPEN) return;
+  state.busy = true;
+  state.started = performance.now();
+  state.latency = 0;
+  disable(true);
+  $('error').hidden = true;
+  $('events').replaceChildren();
+  $('verdict').className = '';
+  $('verdict').textContent = 'In progress';
+  $('tokens').textContent = '0';
+  socket.send(JSON.stringify(command));
+}
+setInterval(() => {
+  if (state.busy) $('latency').textContent = number(Math.max(state.latency, performance.now() - state.started)) + ' ms';
+}, 100);
+$('bootstrap').onclick = () => {
+  $('bootstrap').dataset.pending = 'true';
+  send({cmd:'bootstrap'});
+};
+document.querySelectorAll('[data-baseline]').forEach(button => button.onclick = () =>
+  send({cmd:'run_comparison',baseline:button.dataset.baseline,query:$('query').value,
+        chaos_type:document.querySelector('[name="chaos"]:checked').value}));
+socket.addEventListener('open', () => { $('connection').textContent = 'Connected'; disable(false); });
+socket.addEventListener('close', () => { $('connection').textContent = 'Disconnected'; state.busy = false; disable(true); });
+socket.addEventListener('message', event => {
+  const e = JSON.parse(event.data);
+  if (e.event === 'run_started') state.started = performance.now();
+  if (e.phase_badge) $('mode').textContent = e.phase_badge;
+  if (e.latency_ms != null) state.latency = e.latency_ms;
+  if (e.llm_tokens != null) $('tokens').textContent = number(e.llm_tokens);
+  if (e.event === 'error') {
+    $('error').hidden = false;
+    $('error').textContent = e.message;
+    $('verdict').textContent = 'Run interrupted';
+  } else if (e.event === 'run_complete') {
+    $('verdict').textContent = verdict(e);
+    $('verdict').className = e.true_success ? '' : 'failure';
+    $('latency').textContent = number(e.latency_ms) + ' ms';
+    $('cart').textContent = 'Backend cart: ' + (e.ground_truth_cart.join(', ') || 'empty') + ' Â· Expected: ' + e.expected_item_id;
+    addRun(e);
+  } else if (e.event === 'bootstrap_complete' && $('bootstrap').dataset.pending) {
+    $('verdict').textContent = 'Ready to run';
+  }
+  if (e.event !== 'connected') addEvent(e);
+  if (['error','run_complete'].includes(e.event) || (e.event === 'bootstrap_complete' && $('bootstrap').dataset.pending)) {
+    delete $('bootstrap').dataset.pending;
+    state.busy = false;
+    disable(false);
+  }
+});
+fetch('/api/status').then(response => response.json()).then(status => {
+  [...status.latest_runs].reverse().forEach(addRun);
+  if (status.plan && !state.busy) $('mode').textContent = 'PLAN COMPILED';
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@
     '[tabindex]:not([tabindex="-1"])',
   ].join(', ');
   const headingSelector = 'h1, h2, h3, h4, h5, h6, [role="heading"]';
-  const itemSelector = '[data-item-id]';
+  /* ITEM_IDENTITY */
   const clean = (text, limit) => {
     const trimmed = (text || '').replace(/\s+/g, ' ').trim();
     if (limit === undefined || trimmed.length <= limit) return trimmed;
@@ -142,10 +142,15 @@
     }
     return anchors.slice(0, 3);
   };
+
+  const hasStructuredMarkup = !!document.querySelector('[data-item-type]');
+  const genericEntries = hasStructuredMarkup ? [] : visibleEntries(genericItemSelector)
+    .filter(({ el }) => priceOf(el) && titleOf(el));
+
   const entries = visibleEntries(interactiveSelector, 1);
   const interactive_elements = entries.map(({ el, rect }, index) => {
     const attr = (name) => el.getAttribute(name);
-    const item = el.closest(itemSelector);
+    const item = itemContainerFor(el);
     const tag = el.localName;
     const control = ['input', 'textarea', 'select'].includes(tag);
     const text = control
@@ -160,7 +165,7 @@
       bbox: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       is_visible: true,
       is_enabled: !el.matches(':disabled') && !el.closest('[aria-disabled="true"], [inert]'),
-      parent_item_id: item?.getAttribute('data-item-id') || null,
+      parent_item_id: parentItemId(item),
       relative_anchors: anchorsFor(el, rect, item),
     };
   });
@@ -170,19 +175,26 @@
     return Number.isFinite(parsed) ? parsed : null;
   };
   const promoted = new Set(['item-type', 'item-id', 'title', 'category', 'price', 'rating', 'quantity']);
-  const itemEntries = visibleEntries('[data-item-type]');
-  const structured_items = (itemEntries.length ? itemEntries
-    : visibleEntries('article, .product-card, tr[data-item-id]')).map(({ el }, index) => {
+  const itemEntries = hasStructuredMarkup ? visibleEntries('[data-item-type]') : genericEntries;
+  const multipleGenericCards = genericEntries.filter(({ el }) =>
+    !el.matches('section.item-detail, tr.basket-row')).length > 1;
+  const structured_items = itemEntries.map(({ el }, index) => {
     const data = (name) => el.getAttribute('data-' + name);
-    const rawPrice = textOf(el).match(/\$\s*([0-9]+(?:\.[0-9]{1,2})?)/)?.[1];
+    const rawPrice = priceOf(el);
+    const rawRating = hasStructuredMarkup ? null
+      : textOf(el).match(/([0-9]\.[0-9])\s*(?:\/\s*5|stars?)/i)?.[1];
+    const genericType = el.matches('section.item-detail') ? 'product_detail'
+      : el.matches('tr.basket-row') ? 'cart_item'
+      : multipleGenericCards || el.matches('.item-card, .listing, .product-card, .catalog-item')
+        ? 'product_card' : 'generic_card';
     const attributes = Object.fromEntries(Array.from(el.attributes)
       .filter(({ name }) => name.startsWith('data-') && !promoted.has(name.slice(5)))
       .map(({ name, value }) => [name.slice(5), value]));
     return {
-      item_id: data('item-id') || 'item_' + index,
-      item_type: data('item-type') || 'generic_card', title: clean(titleOf(el)),
+      item_id: data('item-id') || (!hasStructuredMarkup && genericItemId(el)) || 'item_' + index,
+      item_type: data('item-type') || genericType, title: clean(titleOf(el)),
       category: data('category'), price: number(data('price')) ?? number(rawPrice),
-      rating: number(data('rating')), quantity: number(data('quantity'), Number.parseInt),
+      rating: number(data('rating')) ?? number(rawRating), quantity: number(data('quantity'), Number.parseInt),
       position_index: index, attributes,
       associated_som_ids: entries.flatMap(({ el: control }, somIndex) =>
         el.contains(control) ? [somIndex + 1] : []),
@@ -197,14 +209,24 @@
   if (heading) landmarkTexts.set('h1', clean(textOf(heading)));
   for (const { el } of visibleEntries('[role="status"], [role="alert"]')) {
     const role = el.getAttribute('role');
-    let key = role;
+    const genericToast = !document.querySelector('[data-landmark]') &&
+      (role === 'status' || /toast|alert|notice/i.test(el.className));
+    let key = genericToast ? 'toast' : role;
     for (let index = 2; landmarkTexts.has(key); index++) key = role + '_' + index;
     landmarkTexts.set(key, clean(textOf(el)));
+    if (genericToast && !landmarkTexts.has(role)) landmarkTexts.set(role, clean(textOf(el)));
   }
   const numericLandmarks = new Map();
   for (const { el } of visibleEntries('[data-numeric-landmark]')) {
     const value = number(textOf(el).replace(/[$,]/g, '').trim());
     if (value !== null) numericLandmarks.set(el.getAttribute('data-numeric-landmark'), value);
+  }
+
+  if (!document.querySelector('[data-numeric-landmark]')) {
+    const count = visibleEntries('nav a, header a, nav .badge, header .badge')
+      .map(({ el }) => clean(textOf(el)).match(/(?:cart|basket|bag)\s*\(\s*(\d+)\s*\)/i)?.[1])
+      .find(value => value !== undefined);
+    if (count !== undefined) numericLandmarks.set('cart_count', Number(count));
   }
 
   const tokens = new Set();

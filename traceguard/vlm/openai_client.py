@@ -35,11 +35,14 @@ class OpenAICompatibleVLMClient(BaseVLMClient):
     async def decide_next_action(
         self, instruction: str, snapshot: PageSnapshot, history: Sequence[TraceStep],
         *, task_family: str | None = None, task_params: Mapping[str, str] | None = None,
+        som_image_bytes: bytes | None = None,
     ) -> VLMResponse:
         started = perf_counter()
-        if snapshot.som_screenshot_path is None:
-            raise ValueError("A Set-of-Mark screenshot is required by the vision model")
-        raw_image = await asyncio.to_thread(Path(snapshot.som_screenshot_path).read_bytes)
+        raw_image = som_image_bytes
+        if raw_image is None:
+            if snapshot.som_screenshot_path is None:
+                raise ValueError("A Set-of-Mark screenshot is required by the vision model")
+            raw_image = await asyncio.to_thread(Path(snapshot.som_screenshot_path).read_bytes)
         image_url = "data:image/png;base64," + base64.b64encode(raw_image).decode("ascii")
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},

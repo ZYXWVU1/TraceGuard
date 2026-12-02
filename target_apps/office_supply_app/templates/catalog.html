@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Office supplies</h1>
+<form action="/" method="get" class="filters">
+  <label for="q">Find supplies
+    <input id="q" name="q" type="search" placeholder="Search office supplies..." value="{{ q }}">
+  </label>
+  <label for="order">Order results
+    <select id="order" name="order">
+      <option value="default">Default</option>
+      <option value="price"{% if order == "price" %} selected{% endif %}>Price: Low to High</option>
+    </select>
+  </label>
+  <button type="submit">Go</button>
+</form>
+<section class="listings" aria-label="Matching supplies">
+  {% for item in items %}
+  <article class="listing">
+    <h3>{{ item.name }}</h3>
+    <p class="cost">${{ '%.2f'|format(item.price) }}</p>
+    <p>{{ item.rating }} / 5 stars</p>
+    <a href="/item/{{ item.id }}">Inspect</a>
+  </article>
+  {% else %}
+  <p>No items found.</p>
+  {% endfor %}
+</section>
+{% endblock %}

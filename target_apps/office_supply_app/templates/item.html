@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block content %}
+<section class="item-detail" id="{{ item.id }}">
+  <h1>{{ item.name }}</h1>
+  <p class="cost">${{ '%.2f'|format(item.price) }}</p>
+  <p>{{ item.rating }} / 5 stars</p>
+  <form action="/basket/add" method="post">
+    <input type="hidden" name="product_id" value="{{ item.id }}">
+    <div><button type="submit">Add to Basket</button></div>
+  </form>
+  {% if added %}<div role="status" class="notice">Item added to basket</div>{% endif %}
+</section>
+{% endblock %}

@@ -1,6 +1,8 @@
 import json
 from collections.abc import Mapping, Sequence
 
+from traceguard.schemas.execution import DeoptTrigger
+from traceguard.schemas.plan import CompiledStep
 from traceguard.schemas.telemetry import PageSnapshot, TraceStep
 
 SYSTEM_PROMPT = """You are the Tier 0 browser agent. Complete the user's instruction one action
@@ -20,6 +22,30 @@ Use "done" when the page confirms success and "fail" if the task cannot be compl
 RETRY_PROMPT = (
     "The previous response was invalid. Return only one JSON object matching the action schema."
 )
+
+
+def build_deopt_instruction(
+    trigger: DeoptTrigger, step: CompiledStep, rendered_value: str | None,
+    bound_params: dict[str, str], remaining_budget: int,
+) -> str:
+    violations = [
+        {"message": guard.message, "expected": guard.expected, "actual": guard.actual}
+        for guard in trigger.violations
+    ]
+    recovery = {
+        "semantic_goal": step.semantic_goal, "action_type": step.action_type.value,
+        "rendered_value": rendered_value, "bound_params": bound_params,
+        "deopt_reason": trigger.reason.value, "violations": violations,
+        "operation_error": trigger.error_message, "remaining_budget": remaining_budget,
+    }
+    return (
+        "You are in LOCALIZED RECOVERY MODE for a single failed step. "
+        "If a modal or popup is blocking the page, dismiss it first. "
+        "Otherwise locate the updated element matching the semantic goal and execute it. "
+        "Do not proceed to unrelated future steps. Use the exact rendered value. "
+        "Report failure if the action cannot be completed.\n"
+        + json.dumps(recovery, ensure_ascii=False, default=str)
+    )
 
 
 def build_prompt(

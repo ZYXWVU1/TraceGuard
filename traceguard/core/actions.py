@@ -17,7 +17,7 @@ _IRREVERSIBLE_WORDS = (
     "place order", "confirm order", "pay now", "purchase", "delete",
     "remove account", "submit payment",
 )
-_REVERSIBLE_WORDS = ("add to cart", "remove", "update", "save", "checkout")
+_REVERSIBLE_WORDS = ("add to cart", "add to basket", "remove", "update", "save", "checkout")
 _EXPLICIT_LEVELS = {level.value: level for level in SideEffectLevel}
 _READ_ONLY_ACTIONS = {ActionType.SCROLL, ActionType.WAIT, ActionType.DONE, ActionType.FAIL}
 _TARGETED_ACTIONS = {ActionType.CLICK, ActionType.FILL, ActionType.SELECT_OPTION}
@@ -44,7 +44,11 @@ def classify_side_effect(action: AgentAction, fp: ElementFingerprint | None) -> 
     return SideEffectLevel.READ_ONLY
 
 
-async def execute_action(page: Page, action: AgentAction, fp: ElementFingerprint | None) -> None:
+async def execute_action(
+    page: Page, action: AgentAction, fp: ElementFingerprint | None, *,
+    strict_target: bool = False, timeout_ms: int = _TIMEOUT_MS,
+    settle_delay_s: float = 0.15,
+) -> None:
     kind, value = action.action_type, action.value
     if kind in {ActionType.DONE, ActionType.FAIL}:
         return
@@ -79,17 +83,19 @@ async def execute_action(page: Page, action: AgentAction, fp: ElementFingerprint
 
         if kind == ActionType.CLICK:
             try:
-                await target.click(timeout=_TIMEOUT_MS)
+                await target.click(timeout=timeout_ms)
             except PlaywrightTimeoutError:
                 # The click may have submitted a form while the response is still pending.
-                if navigation_requested and not navigated:
+                if strict_target or (navigation_requested and not navigated):
                     raise
                 if not navigated:
                     await page.mouse.click(cx, cy)
         elif kind == ActionType.FILL:
             try:
-                await target.fill(value, timeout=_TIMEOUT_MS)
+                await target.fill(value, timeout=timeout_ms)
             except PlaywrightError:
+                if strict_target:
+                    raise
                 await page.mouse.click(cx, cy)
                 await page.keyboard.press("ControlOrMeta+A")
                 if value:
@@ -98,12 +104,12 @@ async def execute_action(page: Page, action: AgentAction, fp: ElementFingerprint
                     await page.keyboard.press("Backspace")
         elif kind == ActionType.SELECT_OPTION:
             try:
-                await target.select_option(label=value, timeout=_TIMEOUT_MS)
+                await target.select_option(label=value, timeout=timeout_ms)
             except PlaywrightTimeoutError:
-                await target.select_option(value=value, timeout=_TIMEOUT_MS)
+                await target.select_option(value=value, timeout=timeout_ms)
         elif kind == ActionType.PRESS_KEY:
             if fp is not None:
-                await target.focus(timeout=_TIMEOUT_MS)
+                await target.focus(timeout=timeout_ms)
             await page.keyboard.press(value)
         elif kind == ActionType.SCROLL:
             direction = (value or "down").lower()
@@ -119,7 +125,8 @@ async def execute_action(page: Page, action: AgentAction, fp: ElementFingerprint
         if navigated:
             with suppress(PlaywrightTimeoutError):
                 await page.wait_for_load_state("domcontentloaded", timeout=1000)
-        await asyncio.sleep(0.15)
+        if settle_delay_s:
+            await asyncio.sleep(settle_delay_s)
     finally:
         page.remove_listener("framenavigated", notice_navigation)
         page.remove_listener("request", notice_request)

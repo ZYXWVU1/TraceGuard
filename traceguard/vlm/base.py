@@ -1,8 +1,14 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from inspect import Parameter, signature
 
+from traceguard.schemas.deopt import DeoptStepLog
+from traceguard.schemas.execution import DeoptTrigger
+from traceguard.schemas.plan import CompiledStep
 from traceguard.schemas.telemetry import AgentAction, PageSnapshot, TraceStep
+
+from .prompts import build_deopt_instruction
 
 
 @dataclass(frozen=True)
@@ -23,3 +29,34 @@ class BaseVLMClient(ABC):
         *, task_family: str | None = None, task_params: Mapping[str, str] | None = None,
     ) -> VLMResponse:
         """Decide one action using the current snapshot and completed steps."""
+
+    async def decide_deopt_action(
+        self,
+        trigger: DeoptTrigger,
+        step: CompiledStep,
+        rendered_value: str | None,
+        bound_params: dict[str, str],
+        snapshot: PageSnapshot,
+        deopt_history: list[DeoptStepLog],
+        remaining_budget: int,
+        som_image_bytes: bytes | None = None,
+    ) -> VLMResponse:
+        instruction = build_deopt_instruction(
+            trigger, step, rendered_value, bound_params, remaining_budget,
+        )
+        if deopt_history:
+            instruction += "\nPrevious recovery attempts\n" + "\n".join(
+                f"{log.action.action_type.value} {log.target_text!r}: "
+                f"{log.error_message or 'completed'}" for log in deopt_history
+            )
+        method = self.decide_next_action
+        parameters = signature(method).parameters
+        if "som_image_bytes" in parameters or any(
+            parameter.kind == Parameter.VAR_KEYWORD for parameter in parameters.values()
+        ):
+            return await method(
+                instruction=instruction, snapshot=snapshot, history=[],
+                som_image_bytes=som_image_bytes,
+            )
+        # Older adapters use the image path in the snapshot.
+        return await method(instruction=instruction, snapshot=snapshot, history=[])

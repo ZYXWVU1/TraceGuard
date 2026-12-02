@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Office supplies{% endblock %} | DeskDepot</title>
+<style>
+body{margin:0;background:#f6f7f2;color:#182b24;font:16px system-ui}
+header{background:#17382d;color:white;padding:1rem max(1rem,calc((100% - 65rem)/2))}
+nav{display:flex;justify-content:space-between;gap:1rem}
+nav a{color:inherit;font-weight:700;white-space:nowrap}
+main{max-width:65rem;margin:2rem auto;padding:0 1rem}
+form,.listings{display:grid;gap:.8rem}
+form.filters{grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:1.3rem}
+label{display:grid;gap:.3rem}
+input,select,button{padding:.55rem;font:inherit}
+button{background:#205442;color:white;border:0;border-radius:.3rem;cursor:pointer}
+.listings{grid-template-columns:repeat(auto-fit,minmax(13rem,1fr))}
+article,.item-detail,table{background:white;padding:.85rem;border:1px solid #d6ded4;border-radius:.4rem}
+h3,p{margin:.3rem 0 .55rem}
+.cost{font-weight:700}td,th{padding:.4rem .8rem;text-align:left}
+.notice{margin-top:1rem;color:#205442}
+@media(max-width:600px){form.filters{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><nav><a href="/">DeskDepot</a><a href="/basket">Basket ({{ basket_count }})</a></nav></header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

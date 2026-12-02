@@ -1,0 +1,14 @@
+.git
+.venv
+.playwright-browsers
+.traceguard_data
+.pytest_cache
+.ruff_cache
+.env
+**/__pycache__
+*.egg-info
+docs
+tests
+task_plan.md
+findings.md
+progress.md

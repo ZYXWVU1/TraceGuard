@@ -13,7 +13,10 @@ from playwright.async_api import Page
 
 from traceguard.schemas.telemetry import DOMDelta, ElementFingerprint, PageSnapshot
 
-_INSPECT_DOM = Path(__file__).with_name("dom_inspector.js").read_text(encoding="utf-8")
+ITEM_IDENTITY_JS = Path(__file__).with_name("item_identity.js").read_text(encoding="utf-8")
+_INSPECT_DOM = Path(__file__).with_name("dom_inspector.js").read_text(encoding="utf-8").replace(
+    "/* ITEM_IDENTITY */", ITEM_IDENTITY_JS,
+)
 _AX_ROLES = {
     "alert", "alertdialog", "button", "checkbox", "combobox", "heading", "link",
     "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio",
@@ -131,15 +134,21 @@ class Observer:
         self.artifacts_dir = Path(data_dir).resolve() / "artifacts"
 
     async def observe(
-        self, page: Page, trace_id: str, step_index: int, *, save_artifacts: bool = True
+        self,
+        page: Page,
+        trace_id: str = "observation",
+        step_index: int = 0,
+        *,
+        save_artifacts: bool = True,
+        fast_mode: bool = False,
     ) -> PageSnapshot:
         inspected = await page.evaluate(_INSPECT_DOM)
         snapshot = PageSnapshot(
             **inspected, dom_hash="", timestamp_ms=time_ns() // 1_000_000,
-            axtree_summary=await _summarize_ax_tree(page),
+            axtree_summary="" if fast_mode else await _summarize_ax_tree(page),
         )
         snapshot.dom_hash = _dom_hash(snapshot)
-        if save_artifacts:
+        if save_artifacts and not fast_mode:
             # Playwright otherwise changes inline styles to hide carets during capture.
             raw = await page.screenshot(type="png", caret="initial", timeout=5000)
             snapshot.screenshot_path, snapshot.som_screenshot_path = await asyncio.to_thread(
