@@ -39,6 +39,7 @@ include = ["traceguard*", "target_apps*"]
 "traceguard.core" = ["dom_inspector.js", "item_identity.js"]
 "target_apps.shop_app" = ["templates/*.html"]
 "target_apps.office_supply_app" = ["templates/*.html"]
+"target_apps.spa_shop_app" = ["static/*.html", "static/*.js"]
 "traceguard.visualizer" = ["templates/*.html"]
 
 [tool.pytest.ini_options]

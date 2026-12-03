@@ -118,6 +118,8 @@ def mine_step_guards(
 
     selected = [step.selected_item for step in steps if step.selected_item is not None]
     if len(selected) == len(steps):
+        if all(item.in_stock is True for item in selected):
+            add(selection, GuardType.ITEM_IN_STOCK, "Require the selected item to be in stock", {})
         if all(any(item.item_type == "product_card" for item in step.before_structured_items)
                for step in steps):
             add(pre, GuardType.NUMERIC_LANDMARK_BOUND, "Require at least one result", _RESULT_BOUND)

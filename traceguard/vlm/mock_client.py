@@ -4,6 +4,7 @@ from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
 
 from traceguard.compiler.guard_evaluator import select_matching_item
+from traceguard.runtime.branching import is_branch_navigation
 from traceguard.runtime.hot_patcher import is_blocker_dismiss_element, is_dismiss_control
 from traceguard.schemas.deopt import DeoptStepLog
 from traceguard.schemas.execution import DeoptTrigger
@@ -86,6 +87,11 @@ def _deopt_target(
 ) -> ElementFingerprint | None:
     elements = [fp for fp in snapshot.interactive_elements if fp.is_visible and fp.is_enabled]
     goal = step.semantic_goal.casefold().replace("_", " ").replace("-", " ")
+    if goal in {"return to the catalog with the current search",
+                "continue past the conditional interstitial"}:
+        return next((
+            fp for fp in elements if is_branch_navigation(fp, stock=goal.startswith("return"))
+        ), None)
     if step.selection_guards:
         item, _ = select_matching_item(step.selection_guards, snapshot, params)
         if item is None:

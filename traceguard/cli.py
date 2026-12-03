@@ -15,7 +15,6 @@ from rich.panel import Panel
 from rich.table import Column, Table
 from rich.text import Text
 
-from traceguard.compiler import MultiTraceCompiler
 from traceguard.compiler.exceptions import CompilationError
 from traceguard.config import Settings
 from traceguard.core.interpreter import Tier0Interpreter
@@ -27,12 +26,11 @@ from traceguard.runtime.router import LocalIntentRouter
 from traceguard.schemas.deopt import TieredRunResult
 from traceguard.schemas.execution import ExecutionResult, ExecutionStatus
 from traceguard.schemas.telemetry import RawTrace, TraceStatus
+from traceguard.sdk import TraceGuard, open_vlm_client
 from traceguard.storage.execution_store import ExecutionStore
 from traceguard.storage.plan_store import PlanStore, PlanVersionConflictError
 from traceguard.storage.trace_store import TraceStore
 from traceguard.vlm.base import BaseVLMClient
-from traceguard.vlm.mock_client import ScriptedMockVLMClient
-from traceguard.vlm.openai_client import OpenAICompatibleVLMClient
 
 app = typer.Typer(help="Run and inspect TraceGuard browser traces.", no_args_is_help=True)
 console = Console()
@@ -47,21 +45,38 @@ class VLMMode(str, Enum):
     OPENAI = "openai"
 
 
+class CassetteMode(str, Enum):
+    AUTO = "auto"
+    RECORD = "record"
+    REPLAY = "replay"
+
+
+VCRModeOption = Annotated[CassetteMode, typer.Option(help="Auto, record, or replay VLM responses.")]
+VCRDirectoryOption = Annotated[Path | None, typer.Option(help="Directory for cassette.json.")]
+
+
+def _cassette_path(settings: Settings, mode: CassetteMode, directory: Path | None) -> Path | None:
+    if directory is None and mode == CassetteMode.AUTO:
+        return None
+    return (directory or settings.data_dir / "vcr") / "cassette.json"
+
+
 @asynccontextmanager
-async def _vlm_client(mode: VLMMode, settings: Settings) -> AsyncIterator[BaseVLMClient]:
-    client = (ScriptedMockVLMClient() if mode == VLMMode.MOCK
-              else OpenAICompatibleVLMClient(settings))
-    try:
+async def _vlm_client(
+    mode: VLMMode, settings: Settings, vcr_mode: CassetteMode, vcr_dir: Path | None,
+) -> AsyncIterator[BaseVLMClient]:
+    async with open_vlm_client(
+        mode.value, settings, _cassette_path(settings, vcr_mode, vcr_dir), vcr_mode.value,
+    ) as client:
         yield client
-    finally:
-        if isinstance(client, OpenAICompatibleVLMClient):
-            await client.aclose()
 
 
 @asynccontextmanager
-async def _interpreter(mode: VLMMode) -> AsyncIterator[Tier0Interpreter]:
+async def _interpreter(
+    mode: VLMMode, vcr_mode: CassetteMode, vcr_dir: Path | None,
+) -> AsyncIterator[Tier0Interpreter]:
     settings = Settings()
-    async with _vlm_client(mode, settings) as client:
+    async with _vlm_client(mode, settings, vcr_mode, vcr_dir) as client:
         yield Tier0Interpreter(
             Observer(settings.data_dir), client, TraceStore(settings.data_dir),
             settings.max_steps, navigation_timeout_ms=settings.navigation_timeout_ms,
@@ -97,18 +112,47 @@ def serve_office(
 
 
 @app.command()
+def serve_spa(
+    host: Annotated[str, typer.Option()] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8002,
+) -> None:
+    """Serve the asynchronous PulseTech storefront."""
+    uvicorn.run("target_apps.spa_shop_app.app:app", host=host, port=port, ws="none")
+
+
+@app.command()
+def serve_mcp(
+    vlm_mode: Annotated[VLMMode, typer.Option()] = VLMMode.MOCK,
+    headless: Annotated[bool, typer.Option("--headless/--headed")] = True,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
+) -> None:
+    """Expose compiled plans over MCP using stdio."""
+    from traceguard.mcp_server import TraceGuardMCPServer
+
+    settings = Settings()
+    sdk = TraceGuard(
+        data_dir=settings.data_dir, vlm_mode=vlm_mode.value, headless=headless,
+        vcr_cassette=_cassette_path(settings, vcr_mode, vcr_dir), vcr_mode=vcr_mode.value,
+    )
+    asyncio.run(TraceGuardMCPServer(sdk).serve_stdio())
+
+
+@app.command()
 def serve_demo(
     host: Annotated[str, typer.Option()] = "127.0.0.1",
     port: Annotated[int, typer.Option(min=1, max=65535)] = 8080,
     shop_url: Annotated[str, typer.Option()] = "http://127.0.0.1:8000",
     vlm_mode: Annotated[VLMMode, typer.Option()] = VLMMode.MOCK,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
 ) -> None:
     """Serve the live benchmark dashboard and WebSocket event stream."""
     from traceguard.visualizer import create_app
 
     async def serve() -> None:
         settings = Settings()
-        async with _vlm_client(vlm_mode, settings) as client:
+        async with _vlm_client(vlm_mode, settings, vcr_mode, vcr_dir) as client:
             demo = create_app(shop_url, client, settings.data_dir / "demo")
             await uvicorn.Server(uvicorn.Config(demo, host=host, port=port, ws="wsproto")).serve()
 
@@ -122,6 +166,8 @@ def benchmark(
     vlm_mode: Annotated[VLMMode, typer.Option()] = VLMMode.MOCK,
     quick: Annotated[bool, typer.Option("--quick/--full")] = True,
     headless: Annotated[bool, typer.Option("--headless/--headed")] = True,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
 ) -> None:
     """Measure live reliability and amortized cost, then write charts and reports."""
     from traceguard.benchmark import BenchmarkRunner
@@ -130,7 +176,7 @@ def benchmark(
 
     async def run() -> BenchmarkReport:
         settings = Settings()
-        async with _vlm_client(vlm_mode, settings) as client:
+        async with _vlm_client(vlm_mode, settings, vcr_mode, vcr_dir) as client:
             runner = BenchmarkRunner(url, client, settings.data_dir / "benchmarks" / "runs", headless)
             return await runner.run(output_dir, quick=quick)
 
@@ -165,12 +211,14 @@ def run_tier0(
     param: Annotated[list[str] | None, typer.Option(help="Repeatable key=value parameter.")] = None,
     vlm_mode: Annotated[VLMMode, typer.Option()] = VLMMode.MOCK,
     headless: Annotated[bool, typer.Option("--headless/--headed")] = True,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
 ) -> None:
     """Run one exploratory Tier 0 trace."""
     params = _parse_params(param)
 
     async def run() -> RawTrace:
-        async with _interpreter(vlm_mode) as interpreter:
+        async with _interpreter(vlm_mode, vcr_mode, vcr_dir) as interpreter:
             return await interpreter.run(instruction, url, task_family, params, headless)
 
     trace = asyncio.run(run())
@@ -187,6 +235,8 @@ def collect_family(
     task_family: Annotated[str, typer.Option()],
     vlm_mode: Annotated[VLMMode, typer.Option()] = VLMMode.MOCK,
     headless: Annotated[bool, typer.Option("--headless/--headed")] = True,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
 ) -> None:
     """Reset ByteMart and collect separate keyboard, mouse, and monitor traces."""
     instruction = _INSTRUCTIONS.get(task_family)
@@ -196,7 +246,10 @@ def collect_family(
 
     async def collect() -> list[RawTrace]:
         traces = []
-        async with _interpreter(vlm_mode) as interpreter, httpx.AsyncClient(timeout=10) as http:
+        async with (
+            _interpreter(vlm_mode, vcr_mode, vcr_dir) as interpreter,
+            httpx.AsyncClient(timeout=10) as http,
+        ):
             for query in ("keyboard", "mouse", "monitor"):
                 reset = await http.post(urljoin(url, "/api/reset"))
                 reset.raise_for_status()
@@ -232,19 +285,8 @@ def compile_family(
     min_traces: Annotated[int, typer.Option(min=2)] = 2,
 ) -> None:
     """Compile successful traces in a task family into a versioned plan."""
-    data_dir = Settings().data_dir
-    traces = TraceStore(data_dir).load_traces_by_family(task_family)
-    plans = PlanStore(data_dir)
-    compiler = MultiTraceCompiler(min_traces)
     try:
-        for attempt in range(3):
-            plan = compiler.compile(task_family, traces, version=plans.next_version(task_family))
-            try:
-                plans.save_plan(plan)
-                break
-            except PlanVersionConflictError:
-                if attempt == 2:
-                    raise
+        plan = TraceGuard().compile_family(task_family, min_traces)
     except (CompilationError, PlanVersionConflictError) as exc:
         console.print(str(exc), markup=False)
         raise typer.Exit(1) from exc
@@ -588,6 +630,8 @@ def run_unified(
         bool, typer.Option("--auto-approve-irreversible/--no-auto-approve-irreversible"),
     ] = False,
     headless: Annotated[bool, typer.Option("--headless/--headed")] = True,
+    vcr_mode: VCRModeOption = CassetteMode.AUTO,
+    vcr_dir: VCRDirectoryOption = None,
 ) -> None:
     """Run a compiled plan with local recovery and Tier 0 fallback."""
     if not (instruction or task_family or plan_id):
@@ -597,7 +641,7 @@ def run_unified(
 
     async def execute() -> TieredRunResult:
         directory = settings.data_dir
-        async with _vlm_client(vlm_mode, settings) as client:
+        async with _vlm_client(vlm_mode, settings, vcr_mode, vcr_dir) as client:
             runtime = TraceGuardRuntime(
                 Observer(directory), client, TraceStore(directory), PlanStore(directory),
                 ExecutionStore(directory), fallback_to_tier0_on_miss=True,

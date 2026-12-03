@@ -14,11 +14,12 @@ class PlanVersionConflictError(ValueError):
 
 
 def _plan_content(plan: CompiledPlan) -> dict:
-    """Compare compiled identity independently of the mutable locator cache."""
+    """Compare compiled identity independently of runtime patches and counters."""
     content = plan.model_dump(
         exclude={"created_at_iso", "transient_blockers", "deopt_count", "is_invalidated"},
     )
     for step in content["steps"]:
+        step.pop("branches")
         locators = step["polymorphic_locators"]
         for locator in locators:
             for field in ("rank", "hit_count", "fail_count"):

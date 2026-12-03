@@ -37,6 +37,7 @@ def build_deopt_instruction(
         "rendered_value": rendered_value, "bound_params": bound_params,
         "deopt_reason": trigger.reason.value, "violations": violations,
         "operation_error": trigger.error_message, "remaining_budget": remaining_budget,
+        "selection_guards": [guard.model_dump(mode="json") for guard in step.selection_guards],
     }
     return (
         "You are in LOCALIZED RECOVERY MODE for a single failed step. "
@@ -65,9 +66,9 @@ def build_prompt(
             [fp.som_id, fp.role or fp.tag, fp.text, fp.aria_label, fp.id_attr, fp.is_enabled]
             for fp in snapshot.interactive_elements
         ],
-        "item_columns": ["item_id", "title", "price", "rating", "associated_som_ids"],
+        "item_columns": ["item_id", "title", "price", "rating", "in_stock", "associated_som_ids"],
         "structured_items": [
-            [item.item_id, item.title, item.price, item.rating, item.associated_som_ids]
+            [item.item_id, item.title, item.price, item.rating, item.in_stock, item.associated_som_ids]
             for item in snapshot.structured_items
         ],
         "accessibility_summary": snapshot.axtree_summary,

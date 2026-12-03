@@ -13,7 +13,7 @@
     if (limit === undefined || trimmed.length <= limit) return trimmed;
     return Array.from(trimmed).slice(0, limit).join('');
   };
-  const textOf = (el) => el.innerText ?? el.textContent ?? '';
+  const textOf = (el) => el?.innerText ?? el?.textContent ?? '';
   const inViewport = (rect, minSize) =>
     rect.width > minSize && rect.height > minSize &&
     rect.bottom > 0 && rect.right > 0 && rect.top < height && rect.left < width;
@@ -164,7 +164,8 @@
       css_selector: selectorFor(el), xpath: xpathFor(el),
       bbox: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       is_visible: true,
-      is_enabled: !el.matches(':disabled') && !el.closest('[aria-disabled="true"], [inert]'),
+      is_enabled: !el.disabled && !el.matches(':disabled') &&
+        !el.closest('[aria-disabled="true"], [inert]'),
       parent_item_id: parentItemId(item),
       relative_anchors: anchorsFor(el, rect, item),
     };
@@ -181,6 +182,14 @@
   const structured_items = itemEntries.map(({ el }, index) => {
     const data = (name) => el.getAttribute('data-' + name);
     const rawPrice = priceOf(el);
+    const stockText = [textOf(el), ...Array.from(
+      el.querySelectorAll('.stock-badge, .stock-alert, [itemprop="availability"]'), textOf,
+    )].join(' ');
+    const addControlDisabled = Array.from(el.querySelectorAll('button, [role="button"]'))
+      .some(control => /\badd to (?:cart|basket)\b/i.test(textOf(control)) &&
+        (control.matches(':disabled') || control.getAttribute('aria-disabled') === 'true'));
+    const inStock = /\bout of stock\b|\bsold out\b/i.test(stockText) || addControlDisabled
+      ? false : /\bin stock\b/i.test(stockText) ? true : null;
     const rawRating = hasStructuredMarkup ? null
       : textOf(el).match(/([0-9]\.[0-9])\s*(?:\/\s*5|stars?)/i)?.[1];
     const genericType = el.matches('section.item-detail') ? 'product_detail'
@@ -193,9 +202,10 @@
     return {
       item_id: data('item-id') || (!hasStructuredMarkup && genericItemId(el)) || 'item_' + index,
       item_type: data('item-type') || genericType, title: clean(titleOf(el)),
-      category: data('category'), price: number(data('price')) ?? number(rawPrice),
+      category: data('category') || clean(textOf(el.querySelector('[itemprop="category"]'))) || null,
+      price: number(data('price')) ?? number(rawPrice),
       rating: number(data('rating')) ?? number(rawRating), quantity: number(data('quantity'), Number.parseInt),
-      position_index: index, attributes,
+      in_stock: inStock, position_index: index, attributes,
       associated_som_ids: entries.flatMap(({ el: control }, somIndex) =>
         el.contains(control) ? [somIndex + 1] : []),
     };

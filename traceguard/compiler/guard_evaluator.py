@@ -4,6 +4,8 @@ from math import isfinite
 from urllib.parse import parse_qs, urlparse
 
 from traceguard.schemas.plan import (
+    BranchPredicate,
+    BranchPredicateType,
     GuardCondition,
     GuardEvalResult,
     GuardPhase,
@@ -51,9 +53,11 @@ def _evaluate(
         ))
 
     relevance = [guard for guard in active if guard.guard_type == GuardType.ITEM_QUERY_RELEVANCE]
+    require_stock = any(guard.guard_type == GuardType.ITEM_IN_STOCK for guard in active)
     relevant_items = [
         item for item in snapshot.structured_items
-        if all(_matches_query(guard, item, bound_params) for guard in relevance)
+        if (not require_stock or item.in_stock is not False)
+        and all(_matches_query(guard, item, bound_params) for guard in relevance)
     ] if phase == GuardPhase.SELECTION else []
     for guard in active:
         params = guard.params
@@ -71,6 +75,10 @@ def _evaluate(
                     if actual != values:
                         fail(guard, f"URL query parameter {key!r} differs", expected,
                              actual[0] if actual and len(actual) == 1 else actual)
+
+            case GuardType.ITEM_IN_STOCK:
+                if candidate is not None and candidate.in_stock is False:
+                    fail(guard, "Selected item is out of stock", True, False)
 
             case GuardType.ITEM_QUERY_RELEVANCE:
                 name = params["param_name"]
@@ -174,3 +182,39 @@ def select_matching_item(
             selection_guards, before_snapshot, None, bound_params,
         ).model_copy(update={"passed": False})
     return None, best_failure
+
+
+def evaluate_branch_predicate(predicate: BranchPredicate, snapshot: PageSnapshot) -> bool:
+    params = predicate.params
+    match predicate.predicate_type:
+        case BranchPredicateType.TEXT_CONTAINS:
+            substring = params.get("substring", "")
+            return bool(substring) and any(
+                substring.casefold() in text.casefold()
+                for text in (*snapshot.visible_text_tokens, *snapshot.landmark_texts.values())
+            )
+        case BranchPredicateType.ELEMENT_DISABLED | BranchPredicateType.ELEMENT_EXISTS:
+            fields = {"id_attr", "css_selector", "selector", "css", "text_contains", "role"}
+            if not fields.intersection(params):
+                return False
+            css = params.get("css_selector", params.get("selector", params.get("css")))
+            return any(
+                fp.is_visible
+                and (predicate.predicate_type == BranchPredicateType.ELEMENT_EXISTS or not fp.is_enabled)
+                and ("id_attr" not in params or fp.id_attr == params["id_attr"])
+                and ("role" not in params or fp.role == params["role"])
+                and (css is None or css in {fp.css_selector, f"#{fp.id_attr}" if fp.id_attr else ""})
+                and ("text_contains" not in params or params["text_contains"].casefold()
+                     in (fp.text + " " + (fp.aria_label or "")).casefold())
+                for fp in snapshot.interactive_elements
+            )
+        case BranchPredicateType.URL_MATCHES:
+            try:
+                return bool(re.search(params["path_regex"], urlparse(snapshot.url).path or "/"))
+            except (KeyError, re.error):
+                return False
+        case BranchPredicateType.LANDMARK_EQUALS:
+            key = params.get("key")
+            return key in snapshot.landmark_texts and snapshot.landmark_texts[key] == params.get(
+                "expected_value",
+            )

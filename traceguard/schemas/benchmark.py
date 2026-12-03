@@ -57,6 +57,7 @@ class TrialRecord(BaseModel):
     transient_blockers_dismissed: int = 0
     actual_cart_item_ids: list[str] = Field(default_factory=list)
     notes: str = ""
+    estimated_cost_usd: float = 0.0
 
 
 class BaselineAggregate(BaseModel):
@@ -72,6 +73,7 @@ class BaselineAggregate(BaseModel):
     mean_latency_ms: float
     mean_llm_tokens: float
     total_llm_tokens: int
+    estimated_cost_usd: float = 0.0
 
 
 class AmortizedRunPoint(BaseModel):
@@ -88,6 +90,7 @@ class AmortizedRunPoint(BaseModel):
     llm_tokens: int
     cumulative_llm_tokens: int
     execution_mode: str = ""
+    estimated_cost_usd: float = 0.0
 
 
 class BenchmarkReport(BaseModel):

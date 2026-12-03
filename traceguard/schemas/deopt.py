@@ -13,6 +13,7 @@ from traceguard.schemas.telemetry import AgentAction, DOMDelta, SideEffectLevel,
 
 
 class HealingOutcome(str, Enum):
+    HEALED_BRANCH_FORKED = "healed_branch_forked"
     HEALED_PERMANENT_DRIFT = "healed_permanent_drift"
     HEALED_TRANSIENT_BLOCKER = "healed_transient_blocker"
     HEALED_STATE_RETRY = "healed_state_retry"
@@ -37,6 +38,7 @@ class DeoptStepLog(BaseModel):
     action_latency_ms: float = 0.0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
     success: bool = True
     error_message: str | None = None
     step_index: int | None = None
@@ -51,6 +53,7 @@ class HotPatchRecord(BaseModel):
     demoted_locator_exprs: list[str] = Field(default_factory=list)
     learned_blocker_rule: TransientBlockerRule | None = None
     summary: str = ""
+    forked_branch_id: str | None = None
 
 
 class DeoptEvent(BaseModel):
@@ -102,6 +105,8 @@ class TieredRunResult(BaseModel):
     total_prompt_tokens: int = 0
     total_completion_tokens: int = 0
     total_llm_tokens: int = 0
+    branches_taken: int = 0
+    estimated_cost_usd: float = 0.0
     steps: list[StepExecutionRecord] = Field(default_factory=list)
     started_at_iso: str
     finished_at_iso: str

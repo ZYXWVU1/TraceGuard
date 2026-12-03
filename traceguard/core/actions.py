@@ -6,6 +6,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Page, Request
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from traceguard.core.settler import wait_for_dom_quiescence
 from traceguard.schemas.telemetry import (
     ActionType,
     AgentAction,
@@ -122,10 +123,9 @@ async def execute_action(
                 raise ValueError("Wait duration must be finite")
             await asyncio.sleep(min(max(seconds, 0.0), 5.0))
 
-        if navigated:
-            with suppress(PlaywrightTimeoutError):
-                await page.wait_for_load_state("domcontentloaded", timeout=1000)
-        if settle_delay_s:
+        if kind in _TARGETED_ACTIONS or kind == ActionType.PRESS_KEY:
+            await wait_for_dom_quiescence(page, quiet_window_ms=min(120, round(settle_delay_s * 1000)))
+        elif settle_delay_s:
             await asyncio.sleep(settle_delay_s)
     finally:
         page.remove_listener("framenavigated", notice_navigation)

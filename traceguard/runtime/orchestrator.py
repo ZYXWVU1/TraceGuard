@@ -89,7 +89,7 @@ class TraceGuardRuntime:
     def __init__(
         self, observer: Observer, vlm_client: BaseVLMClient, trace_store: TraceStore,
         plan_store: PlanStore, execution_store: ExecutionStore | None = None,
-        invalidation_policy: PlanInvalidationPolicy | None = None, max_vlm_steps_per_deopt: int = 3,
+        invalidation_policy: PlanInvalidationPolicy | None = None, max_vlm_steps_per_deopt: int = 4,
         fallback_to_tier0_on_miss: bool = False, fallback_to_tier0_on_invalidation: bool = False,
         *, settle_delay_s: float = 0.15, fast_vlm_observation: bool = False,
         resolver: PolymorphicLocatorResolver | None = None, action_timeout_ms: int = 2_000,
@@ -197,6 +197,7 @@ class TraceGuardRuntime:
             result.steps.extend(native.steps)
             result.tier2_steps_executed += native.steps_executed
             result.tier2_latency_ms += native.total_latency_ms
+            result.branches_taken += native.metadata.get("branches_taken", 0)
             result.transient_blockers_auto_dismissed += native.metadata.get(
                 "transient_blockers_dismissed", 0,
             )
@@ -227,6 +228,7 @@ class TraceGuardRuntime:
             result.deopt_latency_ms += event.deopt_latency_ms
             result.total_prompt_tokens += event.deopt_prompt_tokens
             result.total_completion_tokens += event.deopt_completion_tokens
+            result.estimated_cost_usd += sum(log.estimated_cost_usd for log in event.vlm_steps)
             if event.hot_patch and event.hot_patch.patch_type != "none":
                 result.hot_patches_applied += 1
             if event.pending_approval:
@@ -323,6 +325,7 @@ class TraceGuardRuntime:
         result.fallback_trace_id = trace.trace_id
         result.total_prompt_tokens += trace.total_prompt_tokens
         result.total_completion_tokens += trace.total_completion_tokens
+        result.estimated_cost_usd += sum(step.estimated_cost_usd for step in trace.steps)
         result.error_message = trace.final_answer if trace.status != TraceStatus.SUCCESS else None
         if result.pending_approval:
             self._halt_for_approval(result, result.pending_approval)

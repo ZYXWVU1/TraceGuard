@@ -75,6 +75,7 @@ def _aggregate(
         p50_latency_ms=median(latencies), p95_latency_ms=latencies[ceil(0.95 * len(records)) - 1],
         mean_latency_ms=mean(latencies), mean_llm_tokens=mean(record.llm_tokens for record in records),
         total_llm_tokens=sum(record.llm_tokens for record in records),
+        estimated_cost_usd=sum(record.estimated_cost_usd for record in records),
     )
 
 
@@ -235,6 +236,7 @@ class BenchmarkRunner:
             return ReplayResult(
                 trace.status == TraceStatus.SUCCESS, trace.total_prompt_tokens + trace.total_completion_tokens,
                 notes=trace.final_answer or "",
+                estimated_cost_usd=sum(step.estimated_cost_usd for step in trace.steps),
             ), "tier0_exploration"
         if baseline == BaselineName.TRACEGUARD_2_0:
             runtime = TraceGuardRuntime(
@@ -252,7 +254,7 @@ class BenchmarkRunner:
                 run.hot_patches_applied, run.transient_blockers_auto_dismissed + sum(
                     log.classified_as_blocker_dismiss and log.success
                     for event in run.deopt_events for log in event.vlm_steps
-                ), run.error_message or "",
+                ), run.error_message or "", estimated_cost_usd=run.estimated_cost_usd,
             ), run.execution_mode.value
         runner = (StaticPlaywrightRunner() if baseline == BaselineName.STATIC_PLAYWRIGHT
                   else NaiveCacheRunner(self.observer, self.vlm_client, selector_cache=selector_cache,
@@ -305,6 +307,7 @@ class BenchmarkRunner:
             hot_patches_applied=result.hot_patches_applied,
             transient_blockers_dismissed=result.transient_blockers_dismissed,
             actual_cart_item_ids=actual, notes=result.notes,
+            estimated_cost_usd=result.estimated_cost_usd,
         ), mode
 
     async def run_chaos_suite(
@@ -356,6 +359,7 @@ class BenchmarkRunner:
                 true_success=trial.true_success, silent_failure=trial.silent_failure,
                 latency_ms=trial.latency_ms, cumulative_latency_ms=elapsed,
                 llm_tokens=trial.llm_tokens, cumulative_llm_tokens=tokens, execution_mode=mode,
+                estimated_cost_usd=trial.estimated_cost_usd,
             ))
         return points
 

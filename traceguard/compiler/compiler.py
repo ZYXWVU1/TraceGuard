@@ -111,6 +111,12 @@ class MultiTraceCompiler:
             if sample.action.action_type == ActionType.SCROLL:
                 template = (sample.action.value or "down").casefold()
             effect = max((step.side_effect_level for _, step in group.entries), key=_SEVERITY.get)
+            if effect == SideEffectLevel.READ_ONLY and sample.action.action_type == ActionType.CLICK and all(
+                step.selected_item is not None and step.selected_item.item_type == "product_card"
+                and step.dom_delta.url_changed for _, step in group.entries
+            ):
+                # Navigation can open a sold-out detail page so the add step can fork recovery.
+                selection = [guard for guard in selection if guard.guard_type != GuardType.ITEM_IN_STOCK]
             steps.append(CompiledStep(
                 step_index=group.aligned_index,
                 semantic_goal=_semantic_goal(sample, template, selection, post),
@@ -136,7 +142,10 @@ class MultiTraceCompiler:
             ),
         )
         identity = json.dumps(plan.model_dump(
-            mode="json", exclude={"transient_blockers", "deopt_count", "is_invalidated"},
+            mode="json", exclude={
+                "transient_blockers": True, "deopt_count": True, "is_invalidated": True,
+                "steps": {"__all__": {"branches"}},
+            },
         ), sort_keys=True)
         digest = sha256(identity.encode()).hexdigest()[:12]
         family_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", task_family).strip("_-")[:100] or "family"

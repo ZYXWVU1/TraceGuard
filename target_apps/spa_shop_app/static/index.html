@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PulseTech SPA</title>
+  <script defer src="/static/app.js"></script>
+  <style>
+    :root { font: 16px system-ui, sans-serif; color: #17243a; background: #f3f6fb; }
+    body { max-width: 72rem; margin: auto; padding: 1rem; }
+    header, nav, form { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; }
+    header { justify-content: space-between; background: white; padding: 1rem; border-radius: .7rem; }
+    header a, .listing a, .item-detail a { color: #234e97; }
+    input, select, button { font: inherit; padding: .35rem .55rem; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    .listings { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .8rem; }
+    .listing, .item-detail, .loading-skeleton {
+      background: white; border-radius: .7rem; padding: .8rem 1rem;
+    }
+    .listing h3, .listing p { margin: 0 0 .35rem; }
+    .listing a { display: inline-block; margin-top: .25rem; }
+    .stock-badge, .toast { color: #176044; }
+    .out-of-stock, .stock-alert { color: #a62c32; }
+    .loading-skeleton { min-height: 3rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Store">
+      <a href="/">PulseTech</a>
+      <a href="/cart" id="cart-link">Cart (0)</a>
+    </nav>
+    <form action="/" id="search-form">
+      <label for="search-input">Search</label>
+      <input id="search-input" name="q" type="search">
+      <label for="sort-select">Sort</label>
+      <select id="sort-select" name="sort">
+        <option value="">Featured</option>
+        <option value="price_asc">Price: Low to High</option>
+        <option value="price_desc">Price: High to Low</option>
+      </select>
+      <button id="search-btn" type="submit">Search / Apply</button>
+    </form>
+  </header>
+  <main id="view"><div class="loading-skeleton" aria-busy="true">Loading...</div></main>
+</body>
+</html>

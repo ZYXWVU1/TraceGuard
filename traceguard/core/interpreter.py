@@ -110,6 +110,7 @@ class Tier0Interpreter:
             dom_delta=compute_dom_delta(before, after), vlm_latency_ms=response.latency_ms,
             action_latency_ms=latency, prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens, success=error is None, error_message=error,
+            estimated_cost_usd=self.vlm_client.response_cost_usd(response),
         )
 
     async def _explore(

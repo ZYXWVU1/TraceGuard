@@ -76,6 +76,7 @@ class StructuredItem(BaseModel):
     price: Optional[float] = None
     rating: Optional[float] = None
     quantity: Optional[int] = None
+    in_stock: Optional[bool] = None
     position_index: int = 0            # 0-based visual reading order on page
     attributes: dict[str, Any] = Field(default_factory=dict)
     associated_som_ids: list[int] = Field(default_factory=list)
@@ -143,6 +144,7 @@ class TraceStep(BaseModel):
     action_latency_ms: float
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    estimated_cost_usd: float = 0.0
     success: bool = True
     error_message: Optional[str] = None
 

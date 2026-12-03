@@ -40,6 +40,7 @@ class GuardType(str, Enum):
     ITEM_PRICE_EXTREMUM = "item_price_extremum"      # selected_item.price == min/max(visible prices)
     ITEM_RATING_EXTREMUM = "item_rating_extremum"    # selected_item.rating == max(visible ratings)
     ITEM_QUERY_RELEVANCE = "item_query_relevance"    # selected_item title/category matches lifted {{param}}
+    ITEM_IN_STOCK = "item_in_stock"
     NUMERIC_LANDMARK_DELTA = "numeric_landmark_delta"  # DOMDelta.numeric_landmark_deltas[key] == expected_delta
     NUMERIC_LANDMARK_BOUND = "numeric_landmark_bound"  # numeric_landmarks[key] >= min_val (e.g., result_count >= 1)
     LANDMARK_VALUE = "landmark_value"                # landmark_texts[key] equals expected string or is present
@@ -110,6 +111,43 @@ class StepDependencyGraph(BaseModel):
     edges: list[DataFlowEdge] = Field(default_factory=list)
 
 
+class BranchPredicateType(str, Enum):
+    TEXT_CONTAINS = "text_contains"
+    ELEMENT_DISABLED = "element_disabled"
+    ELEMENT_EXISTS = "element_exists"
+    URL_MATCHES = "url_matches"
+    LANDMARK_EQUALS = "landmark_equals"
+
+
+class BranchPredicate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    predicate_type: BranchPredicateType
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class BranchActionStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    semantic_goal: str
+    action_type: ActionType
+    value_template: Optional[str] = None
+    side_effect_level: SideEffectLevel = SideEffectLevel.READ_ONLY
+    requires_human_approval: bool = False
+    polymorphic_locators: list[PolymorphicLocator] = Field(default_factory=list)
+    selection_guards: list[GuardCondition] = Field(default_factory=list)
+    post_guards: list[GuardCondition] = Field(default_factory=list)
+
+
+class ConditionalBranch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    branch_id: str
+    description: str
+    trigger_phase: GuardPhase = GuardPhase.PRE
+    predicate: BranchPredicate
+    branch_steps: list[BranchActionStep] = Field(default_factory=list)
+    resume_at_step_index: int
+    hit_count: int = 0
+
+
 class CompiledStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
     step_index: int
@@ -123,6 +161,7 @@ class CompiledStep(BaseModel):
     pre_guards: list[GuardCondition] = Field(default_factory=list)
     selection_guards: list[GuardCondition] = Field(default_factory=list)
     post_guards: list[GuardCondition] = Field(default_factory=list)
+    branches: list[ConditionalBranch] = Field(default_factory=list)
 
 
 class CompilationStats(BaseModel):

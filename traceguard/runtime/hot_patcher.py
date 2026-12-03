@@ -1,3 +1,4 @@
+import json
 import re
 from hashlib import sha256
 from urllib.parse import urlsplit
@@ -9,8 +10,12 @@ from traceguard.compiler.locator_synth import _css_identifier, _quoted
 from traceguard.core.actions import classify_side_effect
 from traceguard.schemas.deopt import HotPatchRecord
 from traceguard.schemas.plan import (
+    BranchActionStep,
+    BranchPredicate,
     CompiledPlan,
     CompiledStep,
+    ConditionalBranch,
+    GuardPhase,
     LocatorStrategy,
     PolymorphicLocator,
     TransientBlockerRule,
@@ -24,6 +29,31 @@ from traceguard.schemas.telemetry import (
 )
 
 from .locator_resolver import locate_on_page
+
+
+def apply_conditional_branch_patch(
+    step: CompiledStep, predicate: BranchPredicate, branch_steps: list[BranchActionStep],
+    resume_at_step_index: int, description: str, *, trigger_phase: GuardPhase = GuardPhase.PRE,
+) -> HotPatchRecord:
+    if resume_at_step_index <= step.step_index or trigger_phase == GuardPhase.SELECTION:
+        raise ValueError("A conditional branch needs a PRE or POST trigger and a forward resume")
+    existing = next((branch for branch in step.branches
+                     if branch.predicate == predicate and branch.trigger_phase == trigger_phase), None)
+    if existing is None:
+        identity = json.dumps(
+            [step.step_index, trigger_phase.value, predicate.model_dump(mode="json")],
+            sort_keys=True,
+        )
+        existing = ConditionalBranch(
+            branch_id=f"branch-{sha256(identity.encode()).hexdigest()[:16]}",
+            description=description, trigger_phase=trigger_phase, predicate=predicate,
+            branch_steps=branch_steps, resume_at_step_index=resume_at_step_index,
+        )
+        step.branches.append(existing)
+    return HotPatchRecord(
+        target_step_index=step.step_index, patch_type="conditional_branch",
+        summary=existing.description, forked_branch_id=existing.branch_id,
+    )
 
 BLOCKER_LOCATOR_STRATEGIES = {
     LocatorStrategy.DATA_TESTID, LocatorStrategy.ID_CSS, LocatorStrategy.ARIA_ROLE,

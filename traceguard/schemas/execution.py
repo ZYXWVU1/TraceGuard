@@ -35,6 +35,7 @@ class DeoptTrigger(BaseModel):
     violations: list[GuardViolation] = Field(default_factory=list)
     recommended_rollback_window: list[int] = Field(default_factory=list)
     error_message: str = ""
+    branch_id: str | None = None
 
 
 class ApprovalRequest(BaseModel):

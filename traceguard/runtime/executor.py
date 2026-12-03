@@ -13,9 +13,14 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, async_playwright
 
 from traceguard.compiler.dep_graph import compute_rollback_window
-from traceguard.compiler.guard_evaluator import evaluate_post_guards, evaluate_pre_guards
+from traceguard.compiler.guard_evaluator import (
+    evaluate_branch_predicate,
+    evaluate_post_guards,
+    evaluate_pre_guards,
+)
 from traceguard.core.actions import classify_side_effect, execute_action
 from traceguard.core.observer import Observer, compute_dom_delta
+from traceguard.core.settler import wait_for_dom_quiescence
 from traceguard.schemas.execution import (
     ApprovalRequest,
     DeoptReason,
@@ -25,7 +30,13 @@ from traceguard.schemas.execution import (
     LocatorAttempt,
     StepExecutionRecord,
 )
-from traceguard.schemas.plan import CompiledPlan, CompiledStep, GuardPhase, GuardViolation
+from traceguard.schemas.plan import (
+    CompiledPlan,
+    CompiledStep,
+    ConditionalBranch,
+    GuardPhase,
+    GuardViolation,
+)
 from traceguard.schemas.telemetry import (
     ActionType,
     AgentAction,
@@ -42,6 +53,13 @@ from .param_binder import render_value_template, validate_params
 
 ApprovalCallback = Callable[[ApprovalRequest], bool | Awaitable[bool]]
 NativeStepCallback = Callable[[StepExecutionRecord], Awaitable[None]]
+
+
+def _matched_branch(
+    step: CompiledStep, snapshot: PageSnapshot, phase: GuardPhase,
+) -> ConditionalBranch | None:
+    return next((branch for branch in step.branches if branch.trigger_phase == phase
+                 and evaluate_branch_predicate(branch.predicate, snapshot)), None)
 
 
 def _execution_result(
@@ -162,8 +180,8 @@ class Tier2Executor:
         if not 0 <= start_step_index <= stop <= len(plan.steps):
             raise ValueError("Requested step range is outside the compiled plan")
         params = validate_params(plan, bound_params)
-        remaining = plan.steps[start_step_index:stop]
-        values = [render_value_template(step.value_template, params) for step in remaining]
+        values = {i: render_value_template(plan.steps[i].value_template, params)
+                  for i in range(start_step_index, stop)}
         history = list(prior_steps or [])
         timer = perf_counter()
         result = _execution_result(plan, history[0].before_url if history else page.url, params)
@@ -171,8 +189,14 @@ class Tier2Executor:
         callback = approval_callback if approval_callback is not None else self.approval_callback
         cache_updates: dict[int, list[LocatorAttempt]] = {}
         blocker_hits: Counter[str] = Counter()
+        branch_hits: Counter[str] = Counter()
+        await wait_for_dom_quiescence(
+            page, quiet_window_ms=min(120, round(self.settle_delay_s * 1000)),
+        )
 
-        for step, value in zip(remaining, values, strict=True):
+        index = start_step_index
+        while index < stop:
+            step = plan.steps[index]
             started = perf_counter()
             try:
                 before = await self.observer.observe(page, fast_mode=True)
@@ -184,18 +208,48 @@ class Tier2Executor:
                 result.status = ExecutionStatus.FAILED
                 result.metadata["observation_error"] = str(exc)
                 break
-            record = StepExecutionRecord(
-                step_index=step.step_index, semantic_goal=step.semantic_goal,
-                action_type=step.action_type, side_effect_level=step.side_effect_level,
-                before_url=before.url, before_dom_hash=before.dom_hash,
-            )
-            outcome = await self._execute_step(page, plan, step, record, before, params, value, callback)
-            if update_locator_cache(step, record.locator_attempts):
-                cache_updates[step.step_index] = record.locator_attempts
-            record.step_latency_ms = (perf_counter() - started) * 1000
-            result.steps.append(record)
-            if step_callback is not None:
-                await step_callback(record)
+            branch = _matched_branch(step, before, GuardPhase.PRE)
+            outcome = None
+            if branch is None:
+                record = self._step_record(step, before)
+                outcome = await self._execute_step(
+                    page, plan, step, record, before, params, values[index], callback,
+                )
+                if update_locator_cache(step, record.locator_attempts):
+                    cache_updates[step.step_index] = record.locator_attempts
+                record.step_latency_ms = (perf_counter() - started) * 1000
+                result.steps.append(record)
+                if step_callback is not None:
+                    await step_callback(record)
+                if (outcome is None or (isinstance(outcome, DeoptTrigger)
+                        and outcome.reason == DeoptReason.POST_GUARD_VIOLATION)) and any(
+                    edge.trigger_phase == GuardPhase.POST for edge in step.branches
+                ):
+                    try:
+                        before = await self.observer.observe(page, fast_mode=True)
+                    except PlaywrightError as exc:
+                        result.status = ExecutionStatus.FAILED
+                        result.metadata["observation_error"] = str(exc)
+                        break
+                    branch = _matched_branch(step, before, GuardPhase.POST)
+            if branch is not None:
+                if not index < branch.resume_at_step_index <= stop:
+                    record = self._step_record(step, before)
+                    result.steps.append(record)
+                    outcome = _deopt(
+                        plan, record, before, branch.trigger_phase,
+                        DeoptReason.PRE_GUARD_VIOLATION, [],
+                        "Conditional branch resume index is outside the execution range",
+                    ).model_copy(update={"branch_id": branch.branch_id})
+                else:
+                    outcome = await self._execute_branch(
+                        page, plan, step, branch, before, result, callback, step_callback,
+                    )
+                    if outcome is None:
+                        branch.hit_count += 1
+                        branch_hits[branch.branch_id] += 1
+                        index = branch.resume_at_step_index
+                        continue
             if isinstance(outcome, DeoptTrigger):
                 result.status = ExecutionStatus.DEOPT_REQUIRED
                 result.deopt_trigger = outcome
@@ -204,25 +258,74 @@ class Tier2Executor:
                 result.status = ExecutionStatus.APPROVAL_REQUIRED
                 result.pending_approval = outcome
                 break
+            index += 1
 
         result.final_url = page.url
         result.steps_executed = len({record.step_index for record in result.steps if record.success})
         result.locator_cache_updated = bool(cache_updates)
         result.metadata["transient_blockers_dismissed"] = blocker_hits.total()
+        result.metadata["branches_taken"] = branch_hits.total()
+        if branch_hits:
+            result.metadata["branch_hits"] = dict(branch_hits)
 
-        def merge_blocker_hits(stored: CompiledPlan) -> None:
+        def merge_hits(stored: CompiledPlan) -> None:
             for rule in stored.transient_blockers:
                 rule.hit_count += blocker_hits[rule.rule_id]
+            for step in stored.steps:
+                for branch in step.branches:
+                    branch.hit_count += branch_hits[branch.branch_id]
 
-        if cache_updates or blocker_hits:
+        if cache_updates or blocker_hits or branch_hits:
             # The page API can also execute an in-memory plan that has never been saved.
             with suppress(KeyError):
                 self.plan_store.update_plan_in_place(
                     plan, locator_attempts=cache_updates,
-                    mutate=merge_blocker_hits if blocker_hits else None,
+                    mutate=merge_hits if blocker_hits or branch_hits else None,
                 )
         _finish(result, timer)
         return result
+
+    @staticmethod
+    def _step_record(step: CompiledStep, before: PageSnapshot) -> StepExecutionRecord:
+        return StepExecutionRecord(
+            step_index=step.step_index, semantic_goal=step.semantic_goal,
+            action_type=step.action_type, side_effect_level=step.side_effect_level,
+            before_url=before.url, before_dom_hash=before.dom_hash,
+        )
+
+    async def _execute_branch(
+        self, page: Page, plan: CompiledPlan, anchor: CompiledStep, branch: ConditionalBranch,
+        before: PageSnapshot, result: ExecutionResult, callback: ApprovalCallback | None,
+        step_callback: NativeStepCallback | None,
+    ) -> DeoptTrigger | ApprovalRequest | None:
+        for position, branch_step in enumerate(branch.branch_steps):
+            step = CompiledStep(step_index=anchor.step_index, **branch_step.model_dump())
+            record = self._step_record(step, before)
+            started = perf_counter()
+            try:
+                value = render_value_template(step.value_template, result.bound_params)
+                outcome = await self._execute_step(
+                    page, plan, step, record, before, result.bound_params, value, callback,
+                )
+                if outcome is None and position + 1 < len(branch.branch_steps):
+                    before = await self.observer.observe(page, fast_mode=True)
+            except (ValueError, PlaywrightError) as exc:
+                record.success = False
+                outcome = _deopt(
+                    plan, record, before, branch.trigger_phase, DeoptReason.ACTION_EXECUTION_ERROR,
+                    [], str(exc),
+                )
+            record.step_latency_ms = (perf_counter() - started) * 1000
+            result.steps.append(record)
+            if step_callback is not None:
+                await step_callback(record)
+            if isinstance(outcome, DeoptTrigger):
+                return outcome.model_copy(update={
+                    "branch_id": branch.branch_id, "recommended_rollback_window": [],
+                })
+            if outcome is not None:
+                return outcome
+        return None
 
     async def _try_dismiss_known_blockers(
         self, page: Page, plan: CompiledPlan, *, before: PageSnapshot | None = None,

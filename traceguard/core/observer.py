@@ -65,9 +65,14 @@ def compute_dom_delta(before: PageSnapshot, after: PageSnapshot) -> DOMDelta:
 def _dom_hash(snapshot: PageSnapshot) -> str:
     url = urlsplit(snapshot.url)
     path_and_query = url.path + ("?" + url.query if url.query else "")
+    parts = [path_and_query, snapshot.landmark_texts, snapshot.numeric_landmarks,
+             [_element_key(fp) for fp in snapshot.interactive_elements]]
+    stock = [(item.item_id, item.in_stock) for item in snapshot.structured_items
+             if item.in_stock is not None]
+    if stock:
+        parts.append(stock)
     canonical = json.dumps(
-        [path_and_query, snapshot.landmark_texts, snapshot.numeric_landmarks,
-         [_element_key(fp) for fp in snapshot.interactive_elements]],
+        parts,
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
     )
     return sha256(canonical.encode("utf-8")).hexdigest()

@@ -29,6 +29,7 @@ class ReplayResult:
     hot_patches_applied: int = 0
     transient_blockers_dismissed: int = 0
     notes: str = ""
+    estimated_cost_usd: float = 0.0
 
 
 class StaticPlaywrightRunner:
@@ -141,6 +142,7 @@ class NaiveCacheRunner(StaticPlaywrightRunner):
                 result.notes = f"VLM recovery request failed: {exc}"
                 return False
             result.llm_tokens += response.prompt_tokens + response.completion_tokens
+            result.estimated_cost_usd += self.vlm_client.response_cost_usd(response)
             action = response.action
             fp = next((fp for fp in snapshot.interactive_elements
                        if fp.som_id == action.target_som_id), None)
