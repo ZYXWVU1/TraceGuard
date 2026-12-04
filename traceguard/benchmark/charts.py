@@ -71,8 +71,10 @@ def generate_charts(report: BenchmarkReport, output_dir: Path) -> dict[str, str]
         strict=True,
     ):
         for baseline in BaselineName:
-            points = sorted((p for p in report.amortized_points if p.baseline == baseline),
-                            key=lambda p: p.run_number)
+            points = sorted(
+                (p for p in report.amortized_points if p.baseline == baseline and p.was_executed),
+                key=lambda p: p.run_number,
+            )
             if points:
                 ax.plot([p.run_number for p in points], [getattr(p, field) / divisor for p in points],
                         marker="o", markersize=4, linewidth=2, color=_COLORS[baseline],

@@ -3,6 +3,11 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from traceguard.schemas.deopt import HealingOutcome
+from traceguard.schemas.execution import DeoptTrigger
+
+SKIPPED_PLAN_INVALIDATED = "skipped_plan_invalidated"
+
 
 class ChaosType(str, Enum):
     NONE = "none"
@@ -36,6 +41,24 @@ class ChaosProfile(BaseModel):
     configs: tuple[ChaosConfig, ...] = Field(min_length=1)
 
 
+class BenchmarkDeoptOutcome(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trigger: DeoptTrigger
+    outcome: HealingOutcome
+    resumed_at_step_index: int | None = None
+    error_message: str | None = None
+
+
+class PlanInvalidation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    runtime_run_id: str
+    reason: str | None
+    plan_step_count: int
+    policy: dict[str, int | float | bool]
+    terminal_trigger: DeoptTrigger | None
+    deopt_events: list[BenchmarkDeoptOutcome]
+
+
 class TrialRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trial_id: str
@@ -58,6 +81,7 @@ class TrialRecord(BaseModel):
     actual_cart_item_ids: list[str] = Field(default_factory=list)
     notes: str = ""
     estimated_cost_usd: float = 0.0
+    plan_invalidation: PlanInvalidation | None = None
 
 
 class BaselineAggregate(BaseModel):
@@ -85,12 +109,17 @@ class AmortizedRunPoint(BaseModel):
     drift_injected: bool
     true_success: bool
     silent_failure: bool
-    latency_ms: float
+    latency_ms: float | None
     cumulative_latency_ms: float
-    llm_tokens: int
+    llm_tokens: int | None
     cumulative_llm_tokens: int
     execution_mode: str = ""
-    estimated_cost_usd: float = 0.0
+    estimated_cost_usd: float | None = 0.0
+    plan_invalidation: PlanInvalidation | None = None
+
+    @property
+    def was_executed(self) -> bool:
+        return self.execution_mode != SKIPPED_PLAN_INVALIDATED
 
 
 class BenchmarkReport(BaseModel):

@@ -9,6 +9,7 @@ from traceguard.core.actions import classify_side_effect, execute_action
 from traceguard.core.observer import Observer
 from traceguard.runtime.hot_patcher import is_blocker_dismiss_element, is_safe_dismiss_target
 from traceguard.runtime.param_binder import render_value_template, validate_params
+from traceguard.schemas.benchmark import PlanInvalidation
 from traceguard.schemas.deopt import DeoptStepLog
 from traceguard.schemas.execution import DeoptReason, DeoptTrigger
 from traceguard.schemas.plan import CompiledPlan, CompiledStep, GuardPhase, LocatorStrategy
@@ -30,6 +31,7 @@ class ReplayResult:
     transient_blockers_dismissed: int = 0
     notes: str = ""
     estimated_cost_usd: float = 0.0
+    plan_invalidation: PlanInvalidation | None = None
 
 
 class StaticPlaywrightRunner:

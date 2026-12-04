@@ -1,6 +1,7 @@
 from collections import defaultdict
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
+from dataclasses import asdict
 from datetime import UTC, datetime
 from itertools import cycle, islice
 from math import ceil
@@ -23,12 +24,15 @@ from traceguard.core.observer import Observer
 from traceguard.runtime.locator_resolver import PolymorphicLocatorResolver
 from traceguard.runtime.orchestrator import TraceGuardRuntime
 from traceguard.schemas.benchmark import (
+    SKIPPED_PLAN_INVALIDATED,
     AmortizedRunPoint,
     BaselineAggregate,
     BaselineName,
+    BenchmarkDeoptOutcome,
     BenchmarkReport,
     ChaosConfig,
     ChaosType,
+    PlanInvalidation,
     TrialRecord,
 )
 from traceguard.schemas.deopt import DeoptEvent, DeoptStepLog
@@ -40,7 +44,7 @@ from traceguard.storage.trace_store import TraceStore
 from traceguard.vlm.base import BaseVLMClient
 
 from .baselines import Emit, NaiveCacheRunner, ReplayResult, StaticPlaywrightRunner
-from .report import write_report
+from .report import write_report, write_report_json
 
 TASK_FAMILY = "add_cheapest_to_cart"
 QUERIES = ("audio", "keyboard", "mouse", "monitor")
@@ -249,12 +253,27 @@ class BenchmarkRunner:
                 step_callback=send_native_step if emit else None,
                 deopt_callback=send_deopt if emit else None,
             )
+            invalidation = None
+            if run.plan_invalidated:
+                invalidation = PlanInvalidation(
+                    runtime_run_id=run.run_id, reason=run.error_message,
+                    plan_step_count=len(plan.steps), policy=asdict(runtime.invalidation_policy),
+                    terminal_trigger=run.terminal_deopt_trigger,
+                    deopt_events=[BenchmarkDeoptOutcome(
+                        trigger=event.trigger, outcome=event.outcome,
+                        resumed_at_step_index=event.resumed_at_step_index,
+                        error_message=event.error_message,
+                    ) for event in run.deopt_events],
+                )
             return ReplayResult(
-                run.status == ExecutionStatus.SUCCESS, run.total_llm_tokens, len(run.deopt_events),
-                run.hot_patches_applied, run.transient_blockers_auto_dismissed + sum(
+                reported_success=run.status == ExecutionStatus.SUCCESS,
+                llm_tokens=run.total_llm_tokens, deopt_events=len(run.deopt_events),
+                hot_patches_applied=run.hot_patches_applied,
+                transient_blockers_dismissed=run.transient_blockers_auto_dismissed + sum(
                     log.classified_as_blocker_dismiss and log.success
                     for event in run.deopt_events for log in event.vlm_steps
-                ), run.error_message or "", estimated_cost_usd=run.estimated_cost_usd,
+                ), notes=run.error_message or "", estimated_cost_usd=run.estimated_cost_usd,
+                plan_invalidation=invalidation,
             ), run.execution_mode.value
         runner = (StaticPlaywrightRunner() if baseline == BaselineName.STATIC_PLAYWRIGHT
                   else NaiveCacheRunner(self.observer, self.vlm_client, selector_cache=selector_cache,
@@ -307,7 +326,7 @@ class BenchmarkRunner:
             hot_patches_applied=result.hot_patches_applied,
             transient_blockers_dismissed=result.transient_blockers_dismissed,
             actual_cart_item_ids=actual, notes=result.notes,
-            estimated_cost_usd=result.estimated_cost_usd,
+            estimated_cost_usd=result.estimated_cost_usd, plan_invalidation=result.plan_invalidation,
         ), mode
 
     async def run_chaos_suite(
@@ -326,19 +345,23 @@ class BenchmarkRunner:
         return trials
 
     async def run_amortized_suite(
-        self, browser: BrowserContext, plan: CompiledPlan,
+        self, browser: BrowserContext, plan: CompiledPlan, *,
+        on_point: Callable[[AmortizedRunPoint], None] | None = None,
     ) -> list[AmortizedRunPoint]:
         store = PlanStore(self.data_dir / "amortized" / uuid4().hex)
         store.save_plan(plan.model_copy(deep=True))
         points = []
         async with httpx.AsyncClient() as client:
             for baseline in _AMORTIZED:
-                points.extend(await self._amortized_baseline(browser, plan, baseline, store, client))
+                points.extend(await self._amortized_baseline(
+                    browser, plan, baseline, store, client, on_point=on_point,
+                ))
         return points
 
     async def _amortized_baseline(
         self, browser: BrowserContext, plan: CompiledPlan, baseline: BaselineName,
-        store: PlanStore, client: httpx.AsyncClient,
+        store: PlanStore, client: httpx.AsyncClient, *,
+        on_point: Callable[[AmortizedRunPoint], None] | None = None,
     ) -> list[AmortizedRunPoint]:
         points = []
         elapsed = 0.0
@@ -346,44 +369,69 @@ class BenchmarkRunner:
         cache: dict[int, str] = {}
         guarded = baseline == BaselineName.TRACEGUARD_2_0
         for number, query in enumerate(islice(cycle(QUERIES), 10), 1):
-            drift = number >= 5
-            trial, mode = await self.run_trial(
-                browser, store.load_plan(plan.plan_id) if guarded else plan,
-                query, baseline, PERMANENT_DRIFT.configs if drift else (),
-                plan_store=store if guarded else None, selector_cache=cache, state_client=client,
-            )
-            elapsed += trial.latency_ms
-            tokens += trial.llm_tokens
-            points.append(AmortizedRunPoint(
-                run_number=number, baseline=baseline, query=query, drift_injected=drift,
-                true_success=trial.true_success, silent_failure=trial.silent_failure,
-                latency_ms=trial.latency_ms, cumulative_latency_ms=elapsed,
-                llm_tokens=trial.llm_tokens, cumulative_llm_tokens=tokens, execution_mode=mode,
-                estimated_cost_usd=trial.estimated_cost_usd,
-            ))
+            current_plan = store.load_plan(plan.plan_id) if guarded else plan
+            if guarded and current_plan.is_invalidated:
+                point = AmortizedRunPoint(
+                    run_number=number, baseline=baseline, query=query, drift_injected=False,
+                    true_success=False, silent_failure=False, latency_ms=None, llm_tokens=None,
+                    cumulative_latency_ms=elapsed, cumulative_llm_tokens=tokens,
+                    execution_mode=SKIPPED_PLAN_INVALIDATED, estimated_cost_usd=None,
+                )
+            else:
+                drift = number >= 5
+                trial, mode = await self.run_trial(
+                    browser, current_plan, query, baseline, PERMANENT_DRIFT.configs if drift else (),
+                    plan_store=store if guarded else None, selector_cache=cache, state_client=client,
+                )
+                elapsed += trial.latency_ms
+                tokens += trial.llm_tokens
+                point = AmortizedRunPoint(
+                    run_number=number, baseline=baseline, query=query, drift_injected=drift,
+                    true_success=trial.true_success, silent_failure=trial.silent_failure,
+                    latency_ms=trial.latency_ms, cumulative_latency_ms=elapsed,
+                    llm_tokens=trial.llm_tokens, cumulative_llm_tokens=tokens, execution_mode=mode,
+                    estimated_cost_usd=trial.estimated_cost_usd, plan_invalidation=trial.plan_invalidation,
+                )
+            points.append(point)
+            if on_point is not None:
+                on_point(point)
         return points
 
     async def run(self, output_dir: Path | str, *, quick: bool = True) -> BenchmarkReport:
+        output_path = Path(output_dir)
         async with self.browser() as browser:
             plan = await self.prepare(browser)
             trials = await self.run_chaos_suite(browser, plan, quick=quick)
-            points = await self.run_amortized_suite(browser, plan)
+            report = self._reliability_report(plan, trials, quick=quick)
+            write_report_json(report, output_path)
+
+            def checkpoint_point(point: AmortizedRunPoint) -> None:
+                report.amortized_points.append(point)
+                write_report_json(report, output_path)
+
+            await self.run_amortized_suite(browser, plan, on_point=checkpoint_point)
+        report.metadata["status"] = "complete"
+        write_report(report, output_path)
+        return report
+
+    def _reliability_report(
+        self, plan: CompiledPlan, trials: list[TrialRecord], *, quick: bool,
+    ) -> BenchmarkReport:
         groups = defaultdict(list)
         for trial in trials:
             groups[trial.baseline, "all"].append(trial)
             groups[trial.baseline, trial.chaos_type.value].append(trial)
-        report = BenchmarkReport(
+        return BenchmarkReport(
             report_id=uuid4().hex, created_at_iso=datetime.now(UTC).isoformat(),
-            vlm_backend=self.vlm_client.backend_name, chaos_trials=trials, amortized_points=points,
+            vlm_backend=self.vlm_client.backend_name, chaos_trials=trials,
             aggregates_by_baseline=[_aggregate(groups[name, "all"], (name, "all"))
                                     for name in BaselineName],
             aggregates_by_chaos=[_aggregate(groups[name, kind.value], (name, kind.value))
                                  for kind in ChaosType for name in BaselineName],
-            metadata={"profile": "quick" if quick else "full", "shop_url": self.shop_base_url,
+            metadata={"status": "in_progress", "profile": "quick" if quick else "full",
+                      "shop_url": self.shop_base_url,
                       "headless": self.headless, "training_queries": list(TRAINING_QUERIES),
                       "plan_id": plan.plan_id, "modal_delay_ms": CHAOS_PRESETS[ChaosType.MODAL_TIMING].render_delay_ms,
                       "latency_scope": "Page setup, navigation, execution and teardown; excludes browser launch, reset and backend audit",
                       "token_accounting": "scripted" if self.vlm_client.backend_name == "mock" else "provider"},
         )
-        write_report(report, Path(output_dir))
-        return report
