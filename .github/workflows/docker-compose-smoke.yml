@@ -1,0 +1,49 @@
+name: Docker Compose smoke
+
+on:
+  push:
+    branches: [dot/docker-compose-smoke-verify]
+
+permissions: {}
+
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the triggering commit
+        run: |
+          git init --quiet
+          git fetch --quiet --depth=1 https://github.com/ZYXWVU1/TraceGuard.git "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build and start ByteMart and the mock dashboard
+        run: |
+          docker version
+          docker compose version
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 100 shop demo
+      - name: Verify the running services
+        run: |
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --retry-max-time 25 --max-time 5 \
+            http://127.0.0.1:8000/api/state -o "$RUNNER_TEMP/traceguard-shop.json"
+          python - "$RUNNER_TEMP/traceguard-shop.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as response:
+              state = json.load(response)
+          assert state["cart"] == [] and state["cart_count"] == 0, state
+          print("ByteMart backend responded with an empty cart")
+          PY
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --retry-max-time 25 --max-time 5 \
+            http://127.0.0.1:8080/ -o "$RUNNER_TEMP/traceguard-dashboard.html"
+          grep -q 'Run TraceGuard 2.0' "$RUNNER_TEMP/traceguard-dashboard.html"
+          echo "TraceGuard dashboard responded with its run controls"
+      - name: Print Compose diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=100
+      - name: Remove test containers
+        if: always()
+        run: docker compose down --remove-orphans
